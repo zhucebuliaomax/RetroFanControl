@@ -82,8 +82,7 @@ data class DashboardState(
     ),
     val overlayEnabled: Boolean = BundledDefaultConfig.settingBoolean("overlayEnabled"),
     val autoStartEnabled: Boolean = BundledDefaultConfig.settingBoolean("autoStartEnabled"),
-    val profileSwitchToastsEnabled: Boolean =
-        BundledDefaultConfig.settingBoolean("profileSwitchToastsEnabled"),
+    val profileSwitchToastsEnabled: Boolean = false,
     val usbThermalControl: UsbThermalFanControl = UsbThermalFanControl(),
     val thermalProtectionDisabled: Boolean =
         BundledDefaultConfig.settingBoolean("thermalProtectionDisabled"),
@@ -201,7 +200,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                 ),
                 profileSwitchToastsEnabled = prefs.getBoolean(
                     Prefs.PROFILE_SWITCH_TOASTS_ENABLED,
-                    BundledDefaultConfig.settingBoolean("profileSwitchToastsEnabled"),
+                    false,
                 ),
                 usbThermalControl = UsbThermalFanCurvePreferences.load(prefs),
                 thermalProtectionDisabled = prefs.getBoolean(

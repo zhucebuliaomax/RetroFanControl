@@ -36,6 +36,9 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         val prefs = getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE)
+        if (!prefs.contains(Prefs.PROFILE_SWITCH_TOASTS_ENABLED)) {
+            prefs.edit { putBoolean(Prefs.PROFILE_SWITCH_TOASTS_ENABLED, false) }
+        }
         val startOnAccess = !prefs.getBoolean(Prefs.FIRST_LAUNCH_ACCESS_SHOWN, false)
         if (startOnAccess) {
             prefs.edit { putBoolean(Prefs.FIRST_LAUNCH_ACCESS_SHOWN, true) }

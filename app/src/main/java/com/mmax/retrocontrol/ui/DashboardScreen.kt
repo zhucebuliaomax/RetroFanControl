@@ -1091,13 +1091,13 @@ fun DashboardScreen(
                         up = permissionsFocusRequesters[0]
                         down = permissionsFocusRequesters[2]
                     },
-                overlayModifier = Modifier
+                notificationsModifier = Modifier
                     .focusRequester(permissionsFocusRequesters[2])
                     .focusProperties {
                         up = permissionsFocusRequesters[1]
                         down = permissionsFocusRequesters[3]
                     },
-                notificationsModifier = Modifier
+                overlayModifier = Modifier
                     .focusRequester(permissionsFocusRequesters[3])
                     .focusProperties {
                         up = permissionsFocusRequesters[2]

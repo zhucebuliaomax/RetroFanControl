@@ -1323,15 +1323,6 @@ class SystemControlService : Service() {
         val notificationEnabled = appProfile?.notificationEnabled
             ?: effectivePreset.notificationEnabled
         if (!notificationEnabled) return
-        val hasCustomControl = appProfile?.let {
-            it.fanCurveId != null ||
-                it.joystickId != null ||
-                it.buttonLayoutId != null ||
-                it.performanceProfileId != null
-        } == true
-        if (!appIsGame && effectivePreset.isDefault && !hasCustomControl) {
-            return
-        }
 
         val appName = runCatching {
             val info = packageManager.getApplicationInfo(packageName, 0)

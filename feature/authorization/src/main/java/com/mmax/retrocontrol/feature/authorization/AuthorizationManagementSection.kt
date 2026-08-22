@@ -128,21 +128,6 @@ fun PermissionsManagementSection(
         SettingsPreferenceRow(
             index = 0,
             count = 3,
-            title = stringResource(R.string.authorization_overlay),
-            summary = stringResource(
-                if (state.overlayPermissionGranted) {
-                    R.string.authorization_overlay_granted
-                } else {
-                    R.string.authorization_overlay_not_granted
-                }
-            ),
-            onClick = onOpenOverlaySettings,
-            modifier = overlayModifier,
-            trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
-        )
-        SettingsPreferenceRow(
-            index = 1,
-            count = 3,
             title = stringResource(R.string.authorization_notifications),
             summary = stringResource(
                 if (state.notificationsEnabled) {
@@ -153,6 +138,21 @@ fun PermissionsManagementSection(
             ),
             onClick = onOpenNotificationSettings,
             modifier = notificationsModifier,
+            trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
+        )
+        SettingsPreferenceRow(
+            index = 1,
+            count = 3,
+            title = stringResource(R.string.authorization_overlay),
+            summary = stringResource(
+                if (state.overlayPermissionGranted) {
+                    R.string.authorization_overlay_granted
+                } else {
+                    R.string.authorization_overlay_not_granted
+                }
+            ),
+            onClick = onOpenOverlaySettings,
+            modifier = overlayModifier,
             trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
         )
         SettingsPreferenceRow(
