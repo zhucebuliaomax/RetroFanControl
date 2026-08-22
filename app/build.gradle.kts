@@ -194,8 +194,8 @@ android {
         applicationId = "com.mmax.retrocontrol"
         minSdk = 26
         targetSdk = 37
-        versionCode = 20039
-        versionName = "2.0.0 beta 39"
+        versionCode = 20040
+        versionName = "2.0.0 beta 40"
     }
 
     buildTypes {

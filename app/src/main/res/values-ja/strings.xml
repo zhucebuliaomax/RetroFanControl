@@ -6,6 +6,7 @@
     <string name="nav_controls">コントロール</string>
     <string name="nav_apps">アプリ</string>
     <string name="nav_access">設定</string>
+    <string name="nav_permissions">権限</string>
     <string name="control_title">コントロール</string>
     <string name="controls_summary">カスタムコントロールを追加し、プロファイルで自由に組み合わせられます。</string>
     <string name="apps_summary">アプリごとにカスタムコントロールを設定できます。</string>
@@ -13,6 +14,9 @@
     <string name="control_joystick">ジョイスティック</string>
     <string name="control_button_layout">ボタンレイアウト</string>
     <string name="control_core">周波数プロファイル</string>
+    <string name="profile_notification">通知</string>
+    <string name="option_on">オン</string>
+    <string name="option_off">オフ</string>
     <string name="control_back">コントロール一覧に戻る</string>
 
     <string name="control_preset">プロファイル</string>

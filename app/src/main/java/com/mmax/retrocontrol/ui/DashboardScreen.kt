@@ -120,6 +120,8 @@ import com.mmax.retrocontrol.designsystem.FocusScrollMargin
 import com.mmax.retrocontrol.designsystem.bringIntoViewOnFocus
 import com.mmax.retrocontrol.feature.authorization.AuthorizationManagementSection
 import com.mmax.retrocontrol.feature.authorization.AuthorizationUiState
+import com.mmax.retrocontrol.feature.authorization.PermissionsManagementSection
+import com.mmax.retrocontrol.feature.authorization.PermissionsUiState
 import com.mmax.retrocontrol.feature.authorization.R as AuthorizationR
 import com.mmax.retrocontrol.feature.fan.FanProfileItemUiState
 import com.mmax.retrocontrol.feature.fan.FanProfileSectionState
@@ -228,7 +230,7 @@ fun DashboardScreen(
     var restorePerformanceFocusId by remember { mutableStateOf<String?>(null) }
     var selectedDestination by rememberSaveable {
         mutableStateOf(
-            if (startOnAccess) DashboardDestination.ACCESS
+            if (startOnAccess) DashboardDestination.PERMISSIONS
             else DashboardDestination.CONTROLS
         )
     }
@@ -267,7 +269,8 @@ fun DashboardScreen(
     }
     val addPresetFocusRequester = remember { FocusRequester() }
     val appFocusRequester = remember { FocusRequester() }
-    val authorizationFocusRequesters = remember { List(17) { FocusRequester() } }
+    val settingsFocusRequesters = remember { List(12) { FocusRequester() } }
+    val permissionsFocusRequesters = remember { List(5) { FocusRequester() } }
     val githubFocusRequester = remember { FocusRequester() }
     val navigationFocusRequesters = remember {
         List(DashboardDestination.entries.size) { FocusRequester() }
@@ -807,6 +810,7 @@ fun DashboardScreen(
                 selectedPerformanceProfileName = profile?.performanceProfileId
                     ?.let(::performanceProfileName)
                     ?: resources.getString(R.string.follow_profile),
+                profileNotificationEnabled = effectivePreset.notificationEnabled,
                 profileChoices = buildList {
                     add(
                         AppProfileChoice(
@@ -873,6 +877,9 @@ fun DashboardScreen(
                     }
                 },
                 onProfileSelected = { vm.setAppPreset(packageName, it) },
+                onNotificationEnabledChange = {
+                    vm.setAppNotificationEnabled(packageName, it)
+                },
                 onFanCurveSelected = {
                     vm.setAppFanCurve(packageName, it)
                 },
@@ -907,7 +914,7 @@ fun DashboardScreen(
                 },
             )
         },
-        accessContent = {
+        settingsContent = {
             AuthorizationManagementSection(
                 state = AuthorizationUiState(
                     telemetryOverlayEnabled = state.overlayEnabled,
@@ -915,9 +922,7 @@ fun DashboardScreen(
                     profileSwitchToastsEnabled = state.profileSwitchToastsEnabled,
                     usbThermalControlEnabled = state.usbThermalControl.enabled,
                     thermalProtectionDisabled = state.thermalProtectionDisabled,
-                    rootGranted = hasRoot,
                     overlayPermissionGranted = overlayPermissionGranted,
-                    notificationsEnabled = notificationsEnabled,
                     ambilightLeftStickLower = state.ambilightLeftStickLower,
                     preserveBypassCharging = state.preserveBypassCharging,
                     chargingThreshold = state.chargingThreshold,
@@ -948,11 +953,6 @@ fun DashboardScreen(
                 onUsbThermalControlEnabledChange = vm::setUsbThermalControlEnabled,
                 onUsbThermalFanCurveClick = { editingUsbThermalCurve = true },
                 onThermalProtectionDisabledChange = vm::setThermalProtectionDisabled,
-                onRefreshRoot = onRefreshRoot,
-                onOpenKernelSu = { context.openKernelSu() },
-                onOpenAppInfo = { context.openAppInfo() },
-                onOpenOverlaySettings = { context.openOverlaySettings() },
-                onOpenNotificationSettings = { context.openFanNotificationSettings() },
                 onAmbilightLeftStickLowerChange = vm::setAmbilightLeftStickLower,
                 onPreserveBypassChargingChange = vm::setPreserveBypassCharging,
                 onChargingThresholdChange = vm::setChargingThreshold,
@@ -964,146 +964,150 @@ fun DashboardScreen(
                 },
                 onResetData = { showResetDataDialog = true },
                 autoStartModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[0])
+                    .focusRequester(settingsFocusRequesters[0])
                     .focusProperties {
                         up = FocusRequester.Default
-                        down = authorizationFocusRequesters[1]
-                        left = FocusRequester.Default
-                        right = FocusRequester.Default
-                    },
-                rootModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[1])
-                    .focusProperties {
-                        up = authorizationFocusRequesters[0]
-                        down = authorizationFocusRequesters[2]
-                        left = FocusRequester.Default
-                        right = FocusRequester.Default
-                    },
-                kernelSuModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[2])
-                    .focusProperties {
-                        up = authorizationFocusRequesters[1]
-                        down = authorizationFocusRequesters[3]
+                        down = settingsFocusRequesters[1]
                         left = FocusRequester.Default
                         right = FocusRequester.Default
                     },
                 preserveBypassChargingModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[3])
+                    .focusRequester(settingsFocusRequesters[1])
                     .focusProperties {
-                        up = authorizationFocusRequesters[2]
-                        down = authorizationFocusRequesters[4]
+                        up = settingsFocusRequesters[0]
+                        down = settingsFocusRequesters[2]
                         left = FocusRequester.Default
                         right = FocusRequester.Default
                     },
                 chargingThresholdModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[4])
+                    .focusRequester(settingsFocusRequesters[2])
                     .focusProperties {
-                        up = authorizationFocusRequesters[3]
-                        down = authorizationFocusRequesters[5]
+                        up = settingsFocusRequesters[1]
+                        down = settingsFocusRequesters[3]
                     },
                 telemetryOverlayModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[5])
+                    .focusRequester(settingsFocusRequesters[3])
                     .focusProperties {
-                        up = authorizationFocusRequesters[4]
-                        down = authorizationFocusRequesters[6]
-                        left = FocusRequester.Default
-                        right = FocusRequester.Default
-                    },
-                overlayModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[6])
-                    .focusProperties {
-                        up = authorizationFocusRequesters[5]
-                        down = authorizationFocusRequesters[7]
-                        left = FocusRequester.Default
-                        right = FocusRequester.Default
-                    },
-                appInfoModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[7])
-                    .focusProperties {
-                        up = authorizationFocusRequesters[6]
-                        down = authorizationFocusRequesters[8]
+                        up = settingsFocusRequesters[2]
+                        down = settingsFocusRequesters[4]
                         left = FocusRequester.Default
                         right = FocusRequester.Default
                     },
                 profileSwitchToastsModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[8])
+                    .focusRequester(settingsFocusRequesters[4])
                     .focusProperties {
-                        up = authorizationFocusRequesters[7]
-                        down = authorizationFocusRequesters[9]
-                        left = FocusRequester.Default
-                        right = FocusRequester.Default
-                    },
-                notificationsModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[9])
-                    .focusProperties {
-                        up = authorizationFocusRequesters[8]
-                        down = authorizationFocusRequesters[10]
+                        up = settingsFocusRequesters[3]
+                        down = settingsFocusRequesters[5]
                         left = FocusRequester.Default
                         right = FocusRequester.Default
                     },
                 ambilightModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[10])
+                    .focusRequester(settingsFocusRequesters[5])
                     .focusProperties {
-                        up = authorizationFocusRequesters[9]
-                        down = authorizationFocusRequesters[11]
+                        up = settingsFocusRequesters[4]
+                        down = settingsFocusRequesters[6]
                         left = FocusRequester.Default
                         right = FocusRequester.Default
                     },
                 usbThermalModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[11])
+                    .focusRequester(settingsFocusRequesters[6])
                     .focusProperties {
-                        up = authorizationFocusRequesters[10]
+                        up = settingsFocusRequesters[5]
                         down = if (state.usbThermalControl.enabled) {
-                            authorizationFocusRequesters[12]
+                            settingsFocusRequesters[7]
                         } else {
-                            authorizationFocusRequesters[13]
+                            settingsFocusRequesters[8]
                         }
                         left = FocusRequester.Default
                         right = FocusRequester.Default
                     },
                 usbThermalFanCurveModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[12])
+                    .focusRequester(settingsFocusRequesters[7])
                     .focusProperties {
-                        up = authorizationFocusRequesters[11]
-                        down = authorizationFocusRequesters[13]
+                        up = settingsFocusRequesters[6]
+                        down = settingsFocusRequesters[8]
                         left = FocusRequester.Default
                         right = FocusRequester.Default
                     },
                 exportDataModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[13])
+                    .focusRequester(settingsFocusRequesters[8])
                     .focusProperties {
                         up = if (state.usbThermalControl.enabled) {
-                            authorizationFocusRequesters[12]
+                            settingsFocusRequesters[7]
                         } else {
-                            authorizationFocusRequesters[11]
+                            settingsFocusRequesters[6]
                         }
-                        down = authorizationFocusRequesters[14]
+                        down = settingsFocusRequesters[9]
                         left = FocusRequester.Default
                         right = FocusRequester.Default
                     },
                 importDataModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[14])
+                    .focusRequester(settingsFocusRequesters[9])
                     .focusProperties {
-                        up = authorizationFocusRequesters[13]
-                        down = authorizationFocusRequesters[15]
+                        up = settingsFocusRequesters[8]
+                        down = settingsFocusRequesters[10]
                         left = FocusRequester.Default
                         right = FocusRequester.Default
                     },
                 resetDataModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[15])
+                    .focusRequester(settingsFocusRequesters[10])
                     .focusProperties {
-                        up = authorizationFocusRequesters[14]
-                        down = authorizationFocusRequesters[16]
+                        up = settingsFocusRequesters[9]
+                        down = settingsFocusRequesters[11]
                         left = FocusRequester.Default
                         right = FocusRequester.Default
                     },
                 thermalProtectionModifier = Modifier
-                    .focusRequester(authorizationFocusRequesters[16])
+                    .focusRequester(settingsFocusRequesters[11])
                     .focusProperties {
-                        up = authorizationFocusRequesters[15]
-                        down = githubFocusRequester
+                        up = settingsFocusRequesters[10]
+                        down = FocusRequester.Default
                         left = FocusRequester.Default
                         right = FocusRequester.Default
+                    },
+            )
+        },
+        permissionsContent = {
+            PermissionsManagementSection(
+                state = PermissionsUiState(
+                    rootGranted = hasRoot,
+                    overlayPermissionGranted = overlayPermissionGranted,
+                    notificationsEnabled = notificationsEnabled,
+                ),
+                onRefreshRoot = onRefreshRoot,
+                onOpenKernelSu = { context.openKernelSu() },
+                onOpenOverlaySettings = { context.openOverlaySettings() },
+                onOpenNotificationSettings = { context.openFanNotificationSettings() },
+                onOpenAppInfo = { context.openAppInfo() },
+                rootModifier = Modifier
+                    .focusRequester(permissionsFocusRequesters[0])
+                    .focusProperties {
+                        up = FocusRequester.Default
+                        down = permissionsFocusRequesters[1]
+                    },
+                kernelSuModifier = Modifier
+                    .focusRequester(permissionsFocusRequesters[1])
+                    .focusProperties {
+                        up = permissionsFocusRequesters[0]
+                        down = permissionsFocusRequesters[2]
+                    },
+                overlayModifier = Modifier
+                    .focusRequester(permissionsFocusRequesters[2])
+                    .focusProperties {
+                        up = permissionsFocusRequesters[1]
+                        down = permissionsFocusRequesters[3]
+                    },
+                notificationsModifier = Modifier
+                    .focusRequester(permissionsFocusRequesters[3])
+                    .focusProperties {
+                        up = permissionsFocusRequesters[2]
+                        down = permissionsFocusRequesters[4]
+                    },
+                appInfoModifier = Modifier
+                    .focusRequester(permissionsFocusRequesters[4])
+                    .focusProperties {
+                        up = permissionsFocusRequesters[3]
+                        down = githubFocusRequester
                     },
             )
         },
@@ -1112,7 +1116,7 @@ fun DashboardScreen(
                 linkModifier = Modifier
                     .focusRequester(githubFocusRequester)
                     .focusProperties {
-                        up = authorizationFocusRequesters[16]
+                        up = permissionsFocusRequesters[4]
                         down = FocusRequester.Default
                         left = FocusRequester.Default
                         right = FocusRequester.Default
@@ -1255,6 +1259,9 @@ fun DashboardScreen(
             },
             onPerformanceSelected = {
                 vm.setPresetPerformanceProfile(preset.id, it)
+            },
+            onNotificationEnabledChange = {
+                vm.setPresetNotificationEnabled(preset.id, it)
             },
             onPerformanceEdit = { editingPerformanceProfileId = it },
             onAddPerformance = {

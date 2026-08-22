@@ -9,6 +9,7 @@ data class ControlPreset(
     val joystickId: String? = null,
     val buttonLayoutId: String? = ButtonLayoutProfileCatalog.NINTENDO_ID,
     val performanceProfileId: String? = BuiltInPerformanceProfile.STOCK.id,
+    val notificationEnabled: Boolean = false,
 ) {
     init {
         require(id.isNotBlank()) { "A preset requires an id" }
@@ -59,6 +60,7 @@ data class ControlPresetCatalog(
             performanceProfileId = BundledDefaultConfig.itemString(
                 "profile", DEFAULT_ID, "performanceProfileId"
             ),
+            notificationEnabled = false,
         )
 
         fun otherAppsPreset(): ControlPreset = ControlPreset(
@@ -79,6 +81,7 @@ data class ControlPresetCatalog(
             performanceProfileId = BundledDefaultConfig.itemString(
                 "profile", OTHER_APPS_ID, "performanceProfileId"
             ),
+            notificationEnabled = false,
         )
     }
 }

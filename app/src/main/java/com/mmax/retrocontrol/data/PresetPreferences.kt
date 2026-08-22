@@ -166,6 +166,7 @@ object PresetPreferences {
             id = id,
             name = name.trim().take(40).ifBlank { "New preset" },
             isDefault = false,
+            notificationEnabled = false,
         )
         val updated = current.copy(catalog = current.catalog.plus(preset))
         persist(prefs, updated)
@@ -297,6 +298,19 @@ object PresetPreferences {
         )
     }
 
+    fun setNotificationEnabled(
+        prefs: SharedPreferences,
+        presetId: String,
+        enabled: Boolean,
+        availableFanCurveIds: Set<String>,
+        availableJoystickProfileIds: Set<String>,
+        availablePerformanceProfileIds: Set<String>? = null,
+        availableButtonLayoutProfileIds: Set<String>? = null,
+    ): ControlPresetConfig = update(
+        prefs, presetId, availableFanCurveIds, availableJoystickProfileIds,
+        availablePerformanceProfileIds, availableButtonLayoutProfileIds,
+    ) { it.copy(notificationEnabled = enabled) }
+
     fun delete(
         prefs: SharedPreferences,
         presetId: String,
@@ -370,6 +384,7 @@ object PresetPreferences {
                     .put("joystickId", preset.joystickId ?: JSONObject.NULL)
                     .put("buttonLayoutId", preset.buttonLayoutId ?: JSONObject.NULL)
                     .put("performanceProfileId", preset.performanceProfileId ?: JSONObject.NULL)
+                    .put("notificationEnabled", preset.notificationEnabled)
             )
         }
         return JSONObject().put("presets", presets).toString()
@@ -391,6 +406,7 @@ object PresetPreferences {
                         joystickId = item.nullableString("joystickId"),
                         buttonLayoutId = item.nullableString("buttonLayoutId"),
                         performanceProfileId = item.nullableString("performanceProfileId"),
+                        notificationEnabled = item.optBoolean("notificationEnabled", false),
                     )
                 )
             }

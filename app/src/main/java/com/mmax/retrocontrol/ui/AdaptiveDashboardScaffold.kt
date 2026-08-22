@@ -130,10 +130,15 @@ internal enum class DashboardDestination(
         R.drawable.nav_apps_outlined,
         R.drawable.nav_apps_filled,
     ),
-    ACCESS(
+    SETTINGS(
         R.string.nav_access,
         R.drawable.nav_access_outlined,
         R.drawable.nav_access_filled,
+    ),
+    PERMISSIONS(
+        R.string.nav_permissions,
+        R.drawable.nav_permissions,
+        R.drawable.nav_permissions,
     ),
 }
 
@@ -173,7 +178,8 @@ internal fun AdaptiveDashboardScaffold(
     performanceContent: @Composable () -> Unit,
     performanceAction: @Composable () -> Unit,
     appProfileContent: @Composable (String) -> Unit,
-    accessContent: @Composable () -> Unit,
+    settingsContent: @Composable () -> Unit,
+    permissionsContent: @Composable () -> Unit,
     footer: @Composable () -> Unit,
 ) {
     val adaptiveInfo = currentWindowAdaptiveInfo()
@@ -276,10 +282,16 @@ internal fun AdaptiveDashboardScaffold(
                     appProfileContent = appProfileContent,
                 )
 
-                DashboardDestination.ACCESS -> DashboardPage(
+                DashboardDestination.SETTINGS -> DashboardPage(
                     title = stringResource(R.string.nav_access),
                 ) {
-                    accessContent()
+                    settingsContent()
+                }
+
+                DashboardDestination.PERMISSIONS -> DashboardPage(
+                    title = stringResource(R.string.nav_permissions),
+                ) {
+                    permissionsContent()
                     Spacer(Modifier.size(32.dp))
                     footer()
                 }

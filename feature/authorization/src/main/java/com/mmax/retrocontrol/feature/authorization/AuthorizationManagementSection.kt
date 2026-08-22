@@ -69,17 +69,107 @@ data class AuthorizationUiState(
     val profileSwitchToastsEnabled: Boolean,
     val usbThermalControlEnabled: Boolean,
     val thermalProtectionDisabled: Boolean,
-    val rootGranted: Boolean,
     val overlayPermissionGranted: Boolean,
-    val notificationsEnabled: Boolean,
     val ambilightLeftStickLower: Boolean,
     val preserveBypassCharging: Boolean,
     val chargingThreshold: Int,
 )
 
+data class PermissionsUiState(
+    val rootGranted: Boolean,
+    val overlayPermissionGranted: Boolean,
+    val notificationsEnabled: Boolean,
+)
+
+/** Platform permission status and links, separated from app preferences. */
+@Composable
+fun PermissionsManagementSection(
+    state: PermissionsUiState,
+    onRefreshRoot: () -> Unit,
+    onOpenKernelSu: () -> Unit,
+    onOpenOverlaySettings: () -> Unit,
+    onOpenNotificationSettings: () -> Unit,
+    onOpenAppInfo: () -> Unit,
+    modifier: Modifier = Modifier,
+    rootModifier: Modifier = Modifier,
+    kernelSuModifier: Modifier = Modifier,
+    overlayModifier: Modifier = Modifier,
+    notificationsModifier: Modifier = Modifier,
+    appInfoModifier: Modifier = Modifier,
+) {
+    SettingsSegmentGroup(modifier) {
+        SettingsPreferenceRow(
+            index = 0,
+            count = 2,
+            title = stringResource(R.string.authorization_root),
+            summary = stringResource(
+                if (state.rootGranted) {
+                    R.string.authorization_root_granted
+                } else {
+                    R.string.authorization_root_not_granted
+                }
+            ),
+            onClick = onRefreshRoot,
+            modifier = rootModifier,
+            trailingIcon = if (state.rootGranted) Icons.Default.Check else Icons.Default.Refresh,
+        )
+        SettingsPreferenceRow(
+            index = 1,
+            count = 2,
+            title = stringResource(R.string.authorization_kernelsu),
+            summary = stringResource(R.string.authorization_kernelsu_summary),
+            onClick = onOpenKernelSu,
+            modifier = kernelSuModifier,
+            trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
+        )
+    }
+    Spacer(Modifier.height(20.dp))
+    SettingsSegmentGroup {
+        SettingsPreferenceRow(
+            index = 0,
+            count = 3,
+            title = stringResource(R.string.authorization_overlay),
+            summary = stringResource(
+                if (state.overlayPermissionGranted) {
+                    R.string.authorization_overlay_granted
+                } else {
+                    R.string.authorization_overlay_not_granted
+                }
+            ),
+            onClick = onOpenOverlaySettings,
+            modifier = overlayModifier,
+            trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
+        )
+        SettingsPreferenceRow(
+            index = 1,
+            count = 3,
+            title = stringResource(R.string.authorization_notifications),
+            summary = stringResource(
+                if (state.notificationsEnabled) {
+                    R.string.authorization_notifications_enabled
+                } else {
+                    R.string.authorization_notifications_disabled
+                }
+            ),
+            onClick = onOpenNotificationSettings,
+            modifier = notificationsModifier,
+            trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
+        )
+        SettingsPreferenceRow(
+            index = 2,
+            count = 3,
+            title = stringResource(R.string.authorization_app_info),
+            summary = stringResource(R.string.authorization_app_info_summary),
+            onClick = onOpenAppInfo,
+            modifier = appInfoModifier,
+            trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
+        )
+    }
+}
+
 /**
- * A host-independent authorization card. The host supplies platform actions,
- * which keeps KernelSU, app-info and notification routing reusable.
+ * Host-independent app settings. Permission routing is kept in
+ * [PermissionsManagementSection] so this page only contains app options.
  */
 @Composable
 fun AuthorizationManagementSection(
@@ -91,11 +181,6 @@ fun AuthorizationManagementSection(
     onUsbThermalControlEnabledChange: (Boolean) -> Unit,
     onUsbThermalFanCurveClick: () -> Unit,
     onThermalProtectionDisabledChange: (Boolean) -> Unit,
-    onRefreshRoot: () -> Unit,
-    onOpenKernelSu: () -> Unit,
-    onOpenAppInfo: () -> Unit,
-    onOpenOverlaySettings: () -> Unit,
-    onOpenNotificationSettings: () -> Unit,
     onAmbilightLeftStickLowerChange: (Boolean) -> Unit,
     onPreserveBypassChargingChange: (Boolean) -> Unit,
     onChargingThresholdChange: (Int) -> Unit,
@@ -106,11 +191,6 @@ fun AuthorizationManagementSection(
     telemetryOverlayModifier: Modifier = Modifier,
     autoStartModifier: Modifier = Modifier,
     profileSwitchToastsModifier: Modifier = Modifier,
-    rootModifier: Modifier = Modifier,
-    kernelSuModifier: Modifier = Modifier,
-    appInfoModifier: Modifier = Modifier,
-    overlayModifier: Modifier = Modifier,
-    notificationsModifier: Modifier = Modifier,
     preserveBypassChargingModifier: Modifier = Modifier,
     chargingThresholdModifier: Modifier = Modifier,
     ambilightModifier: Modifier = Modifier,
@@ -129,7 +209,7 @@ fun AuthorizationManagementSection(
     SettingsSegmentGroup(modifier) {
         SettingsPreferenceRow(
             index = 0,
-            count = 2,
+            count = 1,
             title = stringResource(R.string.authorization_auto_start),
             onClick = { onAutoStartEnabledChange(!state.autoStartEnabled) },
             modifier = autoStartModifier,
@@ -140,34 +220,6 @@ fun AuthorizationManagementSection(
                     modifier = Modifier.focusProperties { canFocus = false },
                 )
             },
-        )
-        SettingsPreferenceRow(
-            index = 1,
-            count = 3,
-            title = stringResource(R.string.authorization_root),
-            summary = stringResource(
-                if (state.rootGranted) {
-                    R.string.authorization_root_granted
-                } else {
-                    R.string.authorization_root_not_granted
-                }
-            ),
-            onClick = onRefreshRoot,
-            modifier = rootModifier,
-            trailingIcon = if (state.rootGranted) {
-                Icons.Default.Check
-            } else {
-                Icons.Default.Refresh
-            },
-        )
-        SettingsPreferenceRow(
-            index = 2,
-            count = 3,
-            title = stringResource(R.string.authorization_kernelsu),
-            summary = stringResource(R.string.authorization_kernelsu_summary),
-            onClick = onOpenKernelSu,
-            modifier = kernelSuModifier,
-            trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
         )
     }
     Spacer(Modifier.height(20.dp))
@@ -233,7 +285,7 @@ fun AuthorizationManagementSection(
     SettingsSegmentGroup {
         SettingsPreferenceRow(
             index = 0,
-            count = 3,
+            count = 1,
             title = stringResource(R.string.authorization_telemetry_overlay),
             summary = stringResource(
                 if (state.overlayPermissionGranted) {
@@ -252,36 +304,12 @@ fun AuthorizationManagementSection(
                 )
             },
         )
-        SettingsPreferenceRow(
-            index = 1,
-            count = 3,
-            title = stringResource(R.string.authorization_overlay),
-            summary = stringResource(
-                if (state.overlayPermissionGranted) {
-                    R.string.authorization_overlay_granted
-                } else {
-                    R.string.authorization_overlay_not_granted
-                }
-            ),
-            onClick = onOpenOverlaySettings,
-            modifier = overlayModifier,
-            trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
-        )
-        SettingsPreferenceRow(
-            index = 2,
-            count = 3,
-            title = stringResource(R.string.authorization_app_info),
-            summary = stringResource(R.string.authorization_app_info_summary),
-            onClick = onOpenAppInfo,
-            modifier = appInfoModifier,
-            trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
-        )
     }
     Spacer(Modifier.height(20.dp))
     SettingsSegmentGroup {
         SettingsPreferenceRow(
             index = 0,
-            count = 3,
+            count = 1,
             title = stringResource(R.string.authorization_profile_switch_toasts),
             summary = stringResource(
                 R.string.authorization_profile_switch_toasts_summary
@@ -299,21 +327,6 @@ fun AuthorizationManagementSection(
                     modifier = Modifier.focusProperties { canFocus = false },
                 )
             },
-        )
-        SettingsPreferenceRow(
-            index = 1,
-            count = 2,
-            title = stringResource(R.string.authorization_notifications),
-            summary = stringResource(
-                if (state.notificationsEnabled) {
-                    R.string.authorization_notifications_enabled
-                } else {
-                    R.string.authorization_notifications_disabled
-                }
-            ),
-            onClick = onOpenNotificationSettings,
-            modifier = notificationsModifier,
-            trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
         )
     }
     Spacer(Modifier.height(20.dp))

@@ -462,6 +462,22 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         SystemControlService.startOrUpdate(getApplication())
     }
 
+    fun setAppNotificationEnabled(packageName: String, enabled: Boolean?) {
+        val state = mutableState.value
+        AppProfilePreferences.setNotificationEnabled(
+            prefs = prefs,
+            packageName = packageName,
+            enabled = enabled,
+            availablePresetIds = state.presetConfig.catalog.presets
+                .mapTo(mutableSetOf()) { it.id },
+            availableFanCurveIds = state.fanConfig.catalog.profiles
+                .mapTo(mutableSetOf()) { it.id },
+            availableJoystickProfileIds = state.joystickProfiles.profiles
+                .mapTo(mutableSetOf()) { it.id },
+        )
+        loadPreferences()
+    }
+
     fun addJoystickProfile(name: String): String {
         val (_, id) = JoystickProfilePreferences.add(prefs, name)
         loadPreferences()
@@ -522,6 +538,20 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         )
         loadPreferences()
         SystemControlService.startOrUpdate(getApplication())
+    }
+
+    fun setPresetNotificationEnabled(presetId: String, enabled: Boolean) {
+        val state = mutableState.value
+        PresetPreferences.setNotificationEnabled(
+            prefs = prefs,
+            presetId = presetId,
+            enabled = enabled,
+            availableFanCurveIds = state.fanConfig.catalog.profiles
+                .mapTo(mutableSetOf()) { it.id },
+            availableJoystickProfileIds = state.joystickProfiles.profiles
+                .mapTo(mutableSetOf()) { it.id },
+        )
+        loadPreferences()
     }
 
     fun addButtonLayoutProfile(name: String): String {

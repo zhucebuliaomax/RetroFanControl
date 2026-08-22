@@ -209,6 +209,7 @@ fun PresetEditorDialog(
     onPerformanceSelected: (String?) -> Unit,
     onPerformanceEdit: (String) -> Unit,
     onAddPerformance: () -> Unit,
+    onNotificationEnabledChange: (Boolean) -> Unit,
     onRename: (String) -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
@@ -282,28 +283,38 @@ fun PresetEditorDialog(
                         summary = fanCurveName,
                         onClick = { controlPicker = "fan" },
                         index = 0,
-                        count = 4,
+                        count = 5,
                     )
                     ProfileControlSetting(
                         title = stringResource(R.string.control_joystick),
                         summary = joystickProfileName,
                         onClick = { controlPicker = "joystick" },
                         index = 1,
-                        count = 4,
+                        count = 5,
                     )
                     ProfileControlSetting(
                         title = stringResource(R.string.control_button_layout),
                         summary = buttonLayoutName,
                         onClick = { controlPicker = "button" },
                         index = 2,
-                        count = 4,
+                        count = 5,
                     )
                     ProfileControlSetting(
                         title = stringResource(R.string.preset_performance_profile),
                         summary = performanceProfileName,
                         onClick = { controlPicker = "performance" },
                         index = 3,
-                        count = 4,
+                        count = 5,
+                    )
+                    ProfileControlSetting(
+                        title = stringResource(R.string.profile_notification),
+                        summary = stringResource(
+                            if (preset.notificationEnabled) R.string.option_on
+                            else R.string.option_off
+                        ),
+                        onClick = { controlPicker = "notification" },
+                        index = 4,
+                        count = 5,
                     )
                 }
             }
@@ -312,6 +323,17 @@ fun PresetEditorDialog(
 
     controlPicker?.let { picker ->
         when (picker) {
+            "notification" -> ChoiceDialog(
+                title = stringResource(R.string.profile_notification),
+                choices = listOf(
+                    AppProfileChoice("on", stringResource(R.string.option_on)),
+                    AppProfileChoice("off", stringResource(R.string.option_off)),
+                ),
+                selectedId = if (preset.notificationEnabled) "on" else "off",
+                showRadio = true,
+                onSelected = { onNotificationEnabledChange(it == "on") },
+                onDismiss = { controlPicker = null },
+            )
             "fan" -> ChoiceDialog(
                 title = stringResource(R.string.select_fan_curve),
                 choices = fanCurveChoices.map { AppProfileChoice(it.id, it.name) },

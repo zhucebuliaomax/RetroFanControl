@@ -1320,6 +1320,9 @@ class SystemControlService : Service() {
             presetConfig,
             appIsGame,
         )
+        val notificationEnabled = appProfile?.notificationEnabled
+            ?: effectivePreset.notificationEnabled
+        if (!notificationEnabled) return
         val hasCustomControl = appProfile?.let {
             it.fanCurveId != null ||
                 it.joystickId != null ||

@@ -35,7 +35,7 @@ data class AppProfileChoice(
 )
 
 private enum class DefaultPicker { GAME, NON_GAME }
-private enum class AppPicker { PROFILE, FAN, JOYSTICK, BUTTON, PERFORMANCE }
+private enum class AppPicker { PROFILE, FAN, JOYSTICK, BUTTON, PERFORMANCE, NOTIFICATION }
 
 @Composable
 fun DefaultProfileSection(
@@ -99,6 +99,7 @@ fun AppProfileSection(
     selectedJoystickProfileName: String,
     selectedButtonLayoutName: String,
     selectedPerformanceProfileName: String,
+    profileNotificationEnabled: Boolean,
     profileChoices: List<AppProfileChoice>,
     fanCurveChoices: List<AppProfileChoice>,
     joystickChoices: List<AppProfileChoice>,
@@ -109,6 +110,7 @@ fun AppProfileSection(
     onJoystickSelected: (String?) -> Unit,
     onButtonLayoutSelected: (String?) -> Unit,
     onPerformanceSelected: (String?) -> Unit,
+    onNotificationEnabledChange: (Boolean?) -> Unit,
     onProfileEdit: (String) -> Unit,
     onAddProfile: () -> Unit,
     onFanCurveEdit: (String) -> Unit,
@@ -140,15 +142,54 @@ fun AppProfileSection(
             joystickSummary = selectedJoystickProfileName,
             buttonSummary = selectedButtonLayoutName,
             performanceSummary = selectedPerformanceProfileName,
+            notificationSummary = stringResource(
+                when (profile?.notificationEnabled) {
+                    true -> R.string.option_on
+                    false -> R.string.option_off
+                    null -> R.string.follow_profile
+                }
+            ),
             onFanClick = { picker = AppPicker.FAN },
             onJoystickClick = { picker = AppPicker.JOYSTICK },
             onButtonClick = { picker = AppPicker.BUTTON },
             onPerformanceClick = { picker = AppPicker.PERFORMANCE },
+            onNotificationClick = { picker = AppPicker.NOTIFICATION },
         )
     }
 
     picker?.let { active ->
         when (active) {
+            AppPicker.NOTIFICATION -> ChoiceDialog(
+                title = stringResource(R.string.profile_notification),
+                choices = listOf(
+                    AppProfileChoice(
+                        null,
+                        stringResource(R.string.follow_profile),
+                        stringResource(
+                            if (profileNotificationEnabled) R.string.option_on
+                            else R.string.option_off
+                        ),
+                    ),
+                    AppProfileChoice("on", stringResource(R.string.option_on)),
+                    AppProfileChoice("off", stringResource(R.string.option_off)),
+                ),
+                selectedId = when (profile?.notificationEnabled) {
+                    true -> "on"
+                    false -> "off"
+                    null -> null
+                },
+                showRadio = true,
+                onSelected = {
+                    onNotificationEnabledChange(
+                        when (it) {
+                            "on" -> true
+                            "off" -> false
+                            else -> null
+                        }
+                    )
+                },
+                onDismiss = { picker = null },
+            )
             AppPicker.PROFILE -> ChoiceDialog(
                 title = stringResource(R.string.select_preset),
                 choices = profileChoices,
@@ -214,16 +255,19 @@ private fun ControlsCard(
     joystickSummary: String?,
     buttonSummary: String?,
     performanceSummary: String?,
+    notificationSummary: String?,
     onFanClick: () -> Unit,
     onJoystickClick: () -> Unit,
     onButtonClick: () -> Unit,
     onPerformanceClick: () -> Unit,
+    onNotificationClick: () -> Unit,
 ) {
     val rows = listOf(
         Triple(R.string.control_fan, fanSummary, onFanClick),
         Triple(R.string.control_joystick, joystickSummary, onJoystickClick),
         Triple(R.string.control_button_layout, buttonSummary, onButtonClick),
         Triple(R.string.control_core, performanceSummary, onPerformanceClick),
+        Triple(R.string.profile_notification, notificationSummary, onNotificationClick),
     )
     Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
         rows.forEachIndexed { index, (title, summary, action) ->

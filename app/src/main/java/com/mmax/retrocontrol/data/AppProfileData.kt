@@ -16,6 +16,8 @@ data class AppControlProfile(
     val joystickId: String? = null,
     val buttonLayoutId: String? = null,
     val performanceProfileId: String? = null,
+    /** Null follows the selected profile. */
+    val notificationEnabled: Boolean? = null,
 )
 
 object AppProfilePreferences {
@@ -172,6 +174,21 @@ object AppProfilePreferences {
         )
     }
 
+    fun setNotificationEnabled(
+        prefs: SharedPreferences,
+        packageName: String,
+        enabled: Boolean?,
+        availablePresetIds: Set<String>,
+        availableFanCurveIds: Set<String>,
+        availableJoystickProfileIds: Set<String>,
+        availablePerformanceProfileIds: Set<String>? = null,
+        availableButtonLayoutProfileIds: Set<String>? = null,
+    ): Map<String, AppControlProfile> = update(
+        prefs, packageName, availablePresetIds, availableFanCurveIds,
+        availableJoystickProfileIds, availablePerformanceProfileIds,
+        availableButtonLayoutProfileIds,
+    ) { it.copy(notificationEnabled = enabled) }
+
     fun effectivePreset(
         profile: AppControlProfile?,
         presetConfig: ControlPresetConfig,
@@ -229,6 +246,7 @@ object AppProfilePreferences {
                     .put("joystickId", profile.joystickId ?: JSONObject.NULL)
                     .put("buttonLayoutId", profile.buttonLayoutId ?: JSONObject.NULL)
                     .put("performanceProfileId", profile.performanceProfileId ?: JSONObject.NULL)
+                    .put("notificationEnabled", profile.notificationEnabled ?: JSONObject.NULL)
             )
         }
         prefs.edit {
@@ -252,6 +270,8 @@ object AppProfilePreferences {
                         joystickId = item.nullableString("joystickId"),
                         buttonLayoutId = item.nullableString("buttonLayoutId"),
                         performanceProfileId = item.nullableString("performanceProfileId"),
+                        notificationEnabled = if (item.isNull("notificationEnabled")) null
+                            else item.optBoolean("notificationEnabled", false),
                     )
                 )
             }

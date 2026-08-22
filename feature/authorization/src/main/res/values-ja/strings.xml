@@ -11,8 +11,8 @@
     <string name="authorization_auto_start">起動時に開始</string>
     <string name="authorization_auto_start_enabled">有効、再起動後にハードウェアプロファイルを自動的に再開できます</string>
     <string name="authorization_auto_start_disabled">無効、再起動後にアプリを自動起動しません</string>
-    <string name="authorization_profile_switch_toasts">プロファイル切替時にトーストを表示</string>
-    <string name="authorization_profile_switch_toasts_summary">ゲームまたはカスタムプロファイルを使用するアプリを開いたときにシステムトーストを表示します。</string>
+    <string name="authorization_profile_switch_toasts">Profile notification</string>
+    <string name="authorization_profile_switch_toasts_summary">Notification が有効なプロファイルとアプリの Toast を一括で許可します。</string>
     <string name="authorization_preserve_bypass_charging">バイパス給電を保持</string>
     <string name="authorization_preserve_bypass_charging_summary">外部電源接続時に保存済みの充電しきい値を自動的に使用します。</string>
     <string name="authorization_charging_threshold">バイパス給電の充電しきい値</string>

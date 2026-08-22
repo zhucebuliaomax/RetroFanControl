@@ -6,6 +6,7 @@
     <string name="nav_controls">Controls</string>
     <string name="nav_apps">Apps</string>
     <string name="nav_access">Settings</string>
+    <string name="nav_permissions">Permissions</string>
     <string name="control_title">Controls</string>
     <string name="controls_summary">Create custom controls and combine them freely in profiles.</string>
     <string name="apps_summary">Set custom controls for each app.</string>
@@ -14,6 +15,9 @@
     <string name="control_joystick">Joystick</string>
     <string name="control_button_layout">Button layout</string>
     <string name="control_core">Frequency profile</string>
+    <string name="profile_notification">Notification</string>
+    <string name="option_on">On</string>
+    <string name="option_off">Off</string>
     <string name="control_back">Back to control modules</string>
     <string name="app_default_preset">Default profile</string>
     <string name="game_profile">Game profile</string>

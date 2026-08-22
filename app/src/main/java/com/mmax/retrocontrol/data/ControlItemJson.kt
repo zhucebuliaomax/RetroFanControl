@@ -56,6 +56,7 @@ object ControlItemJson {
             .put("joystickId", preset.joystickId ?: JSONObject.NULL)
             .put("buttonLayoutId", preset.buttonLayoutId ?: JSONObject.NULL)
             .put("performanceProfileId", preset.performanceProfileId ?: JSONObject.NULL)
+            .put("notificationEnabled", preset.notificationEnabled)
         fanCurve?.let { (name, profile) ->
             data.put("fanCurve", encodeFanCurveData(name, profile))
         }
@@ -115,6 +116,7 @@ object ControlItemJson {
                     joystickId = data.nullableString("joystickId"),
                     buttonLayoutId = data.nullableString("buttonLayoutId"),
                     performanceProfileId = data.nullableString("performanceProfileId"),
+                    notificationEnabled = data.optBoolean("notificationEnabled", false),
                 )
                 Item.Preset(
                     name = name,

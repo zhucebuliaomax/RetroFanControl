@@ -7,8 +7,8 @@
     <string name="authorization_auto_start">Start at boot</string>
     <string name="authorization_auto_start_enabled">Enabled; hardware profiles can resume after restart</string>
     <string name="authorization_auto_start_disabled">Disabled; the app will not start automatically after restart</string>
-    <string name="authorization_profile_switch_toasts">Show profile switch toast</string>
-    <string name="authorization_profile_switch_toasts_summary">Show a system toast when opening games or apps with custom profiles.</string>
+    <string name="authorization_profile_switch_toasts">Profile notification</string>
+    <string name="authorization_profile_switch_toasts_summary">Globally allow Toast notifications for profiles and apps that enable Notification.</string>
     <string name="authorization_preserve_bypass_charging">Preserve bypass charging</string>
     <string name="authorization_preserve_bypass_charging_summary">Use the saved charge threshold automatically whenever external power is connected.</string>
     <string name="authorization_charging_threshold">Bypass charging threshold</string>
