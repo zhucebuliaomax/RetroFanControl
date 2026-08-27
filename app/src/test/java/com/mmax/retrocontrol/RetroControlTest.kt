@@ -639,6 +639,14 @@ class RetroControlTest {
     }
 
     @Test
+    fun fanRuntime_screenOffGraceSettlesAfterFiveSeconds() {
+        assertFalse(FanRuntimePolicy.screenOffGraceElapsed(null, 10_000L))
+        assertFalse(FanRuntimePolicy.screenOffGraceElapsed(10_000L, 14_999L))
+        assertTrue(FanRuntimePolicy.screenOffGraceElapsed(10_000L, 15_000L))
+        assertTrue(FanRuntimePolicy.screenOffGraceElapsed(10_000L, 20_000L))
+    }
+
+    @Test
     fun usbSensorSelectionPrefersUsbTherm() {
         assertEquals(
             "usb-therm",

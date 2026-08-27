@@ -22,6 +22,7 @@ object KernelFanThermalController {
     private const val ERROR_WRITE_TRIP = "FC-E04"
     private const val ERROR_RESTORE_MODE = "FC-E05"
     private const val ERROR_VERIFY = "FC-E06"
+    private const val ERROR_RELEASE_FAN = "FC-E07"
 
     private data class FanTrip(
         val zonePath: String,
@@ -111,6 +112,11 @@ object KernelFanThermalController {
             }
         }
 
+        if (!releaseFanCoolingDemand()) {
+            if (firstError == null) firstError = ERROR_RELEASE_FAN
+            Log.w(TAG, "Unable to release stale pwm-fan cooling demand")
+        }
+
         if (!verify(trips, targetModes)) {
             if (firstError == null) firstError = ERROR_VERIFY
         }
@@ -123,6 +129,47 @@ object KernelFanThermalController {
                 "protection disabled=$disableThermalProtection",
         )
         return ApplyResult.Success
+    }
+
+    /**
+     * Rebinds enabled fan-owning zones to clear step_wise's retained cooling targets.
+     * The original governors are restored before this method returns.
+     */
+    @Synchronized
+    fun releaseFanCoolingDemand(): Boolean {
+        val fanPath = FanController.discoverFanPath() ?: return false
+        val zonePaths = discoverFanTrips().map { it.zonePath }.distinct()
+        if (zonePaths.isEmpty()) return false
+
+        val enabledPolicies = zonePaths.mapNotNull { zonePath ->
+            val state = Shell.cmd(
+                "cat $zonePath/mode 2>/dev/null; cat $zonePath/policy 2>/dev/null"
+            ).exec()
+            val mode = state.out.getOrNull(0)?.trim()
+            val policy = state.out.getOrNull(1)?.trim()
+            if (mode != "enabled") return@mapNotNull null
+            if (policy.isNullOrEmpty() || !policy.matches(Regex("[A-Za-z0-9_-]+"))) {
+                return false
+            }
+            zonePath to policy
+        }
+        val policiesToRebind = enabledPolicies.filter { (_, policy) -> policy != "user_space" }
+        val script = buildString {
+            append("restore_fan_policies() { ")
+            policiesToRebind.forEach { (zonePath, policy) ->
+                append("echo $policy > $zonePath/policy 2>/dev/null || return 1; ")
+            }
+            append("}; trap restore_fan_policies EXIT; ")
+            policiesToRebind.forEach { (zonePath, _) ->
+                append("echo user_space > $zonePath/policy 2>/dev/null || exit 1; ")
+            }
+            append("echo 0 > $fanPath/cur_state 2>/dev/null || exit 1; ")
+            append("restore_fan_policies || exit 1; trap - EXIT; ")
+            append("[ \"\$(cat $fanPath/cur_state 2>/dev/null)\" = 0 ]")
+        }
+        val released = Shell.cmd(script).exec().isSuccess
+        FanController.invalidateLastAppliedOutput()
+        return released
     }
 
     private fun setZoneMode(zonePath: String, zoneType: String, mode: String): Boolean {

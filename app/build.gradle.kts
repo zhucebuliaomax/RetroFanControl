@@ -42,8 +42,7 @@ abstract class GenerateBundledDefaultConfig : DefaultTask() {
             "joystickEnabled", "buttonLayoutTileId", "performanceTileId",
             "overlayEnabled", "autoStartEnabled", "profileSwitchToastsEnabled",
             "usbThermalControlEnabled", "usbThermalFanCurveDefault",
-            "thermalProtectionDisabled", "preserveBypassCharging",
-            "chargingThreshold", "slowChargingEnabled", "overlayX", "overlayY",
+            "thermalProtectionDisabled", "slowChargingEnabled", "overlayX", "overlayY",
         )
         require(settings.keys.containsAll(requiredSettings)) {
             "Default config is missing settings: ${'$'}{requiredSettings - settings.keys}"

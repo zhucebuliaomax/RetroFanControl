@@ -924,8 +924,6 @@ fun DashboardScreen(
                     thermalProtectionDisabled = state.thermalProtectionDisabled,
                     overlayPermissionGranted = overlayPermissionGranted,
                     ambilightLeftStickLower = state.ambilightLeftStickLower,
-                    preserveBypassCharging = state.preserveBypassCharging,
-                    chargingThreshold = state.chargingThreshold,
                 ),
                 onTelemetryOverlayClick = {
                     if (!overlayPermissionGranted) {
@@ -954,8 +952,6 @@ fun DashboardScreen(
                 onUsbThermalFanCurveClick = { editingUsbThermalCurve = true },
                 onThermalProtectionDisabledChange = vm::setThermalProtectionDisabled,
                 onAmbilightLeftStickLowerChange = vm::setAmbilightLeftStickLower,
-                onPreserveBypassChargingChange = vm::setPreserveBypassCharging,
-                onChargingThresholdChange = vm::setChargingThreshold,
                 onExportData = { exportDataLauncher.launch("RetroControl-data.json") },
                 onImportData = {
                     importDataLauncher.launch(
@@ -967,28 +963,14 @@ fun DashboardScreen(
                     .focusRequester(settingsFocusRequesters[0])
                     .focusProperties {
                         up = FocusRequester.Default
-                        down = settingsFocusRequesters[1]
-                        left = FocusRequester.Default
-                        right = FocusRequester.Default
-                    },
-                preserveBypassChargingModifier = Modifier
-                    .focusRequester(settingsFocusRequesters[1])
-                    .focusProperties {
-                        up = settingsFocusRequesters[0]
-                        down = settingsFocusRequesters[2]
-                        left = FocusRequester.Default
-                        right = FocusRequester.Default
-                    },
-                chargingThresholdModifier = Modifier
-                    .focusRequester(settingsFocusRequesters[2])
-                    .focusProperties {
-                        up = settingsFocusRequesters[1]
                         down = settingsFocusRequesters[3]
+                        left = FocusRequester.Default
+                        right = FocusRequester.Default
                     },
                 telemetryOverlayModifier = Modifier
                     .focusRequester(settingsFocusRequesters[3])
                     .focusProperties {
-                        up = settingsFocusRequesters[2]
+                        up = settingsFocusRequesters[0]
                         down = settingsFocusRequesters[4]
                         left = FocusRequester.Default
                         right = FocusRequester.Default

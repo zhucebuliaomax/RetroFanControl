@@ -60,8 +60,6 @@
     "usbThermalFanCurve": "percent|50:20,60:20,80:40",
     "usbThermalFanCurveDefault": "percent|50:20,60:20,80:40",
     "thermalProtectionDisabled": false,
-    "preserveBypassCharging": false,
-    "chargingThreshold": 80,
     "slowChargingEnabled": false,
     "overlayX": 114,
     "overlayY": 81

@@ -8,15 +8,12 @@ import androidx.core.content.edit
 import com.mmax.retrocontrol.RootAccessManager
 import com.mmax.retrocontrol.data.FanCurvePreferences
 import com.mmax.retrocontrol.data.Prefs
-import com.mmax.retrocontrol.data.ChargingControlPreferences
 import com.mmax.retrocontrol.data.ChargeSpeedPreferences
 import com.mmax.retrocontrol.data.BundledDefaultConfig
-import com.mmax.retrocontrol.hardware.BatteryConnectionReader
 import com.mmax.retrocontrol.hardware.ChargeSpeedController
 import com.mmax.retrocontrol.tile.FanQuickSettingsTile
 import com.mmax.retrocontrol.tile.OverlayTileService
 import com.mmax.retrocontrol.tile.ButtonLayoutQuickSettingsTile
-import com.mmax.retrocontrol.tile.ChargingQuickSettingsTile
 import com.mmax.retrocontrol.tile.ChargeSpeedQuickSettingsTile
 import com.topjohnwu.superuser.Shell
 
@@ -42,15 +39,6 @@ class BootReceiver : BroadcastReceiver() {
         OverlayTileService.requestRefresh(appContext)
         ButtonLayoutQuickSettingsTile.requestRefresh(appContext)
 
-        ChargingControlPreferences.resetSession(prefs)
-        val restoreChargingThreshold =
-            ChargingControlPreferences.isPreserveEnabled(prefs) &&
-                BatteryConnectionReader.read(appContext).powerConnected
-        if (restoreChargingThreshold) {
-            ChargingControlPreferences.beginPreservedSession(prefs)
-        }
-        ChargingQuickSettingsTile.requestRefresh(appContext)
-
         val restoreSlowCharging = ChargeSpeedPreferences.isSlowChargingEnabled(prefs)
         ChargeSpeedQuickSettingsTile.requestRefresh(appContext)
 
@@ -59,7 +47,7 @@ class BootReceiver : BroadcastReceiver() {
             BundledDefaultConfig.settingBoolean("autoStartEnabled"),
         )
 
-        if (!autoStartEnabled && !restoreChargingThreshold && !restoreSlowCharging) {
+        if (!autoStartEnabled && !restoreSlowCharging) {
             FanCurvePreferences.select(prefs, null)
             FanQuickSettingsTile.requestRefresh(appContext)
             Log.i(TAG, "Boot detected — automatic start is disabled")
@@ -77,7 +65,7 @@ class BootReceiver : BroadcastReceiver() {
                         }
                 }
 
-                val shouldStartControlService = autoStartEnabled || restoreChargingThreshold
+                val shouldStartControlService = autoStartEnabled
                 val started = !shouldStartControlService || granted && runCatching {
                     SystemControlService.startOrUpdate(appContext)
                 }.onFailure { error ->
@@ -91,7 +79,6 @@ class BootReceiver : BroadcastReceiver() {
                 FanQuickSettingsTile.requestRefresh(appContext)
                 OverlayTileService.requestRefresh(appContext)
                 ButtonLayoutQuickSettingsTile.requestRefresh(appContext)
-                ChargingQuickSettingsTile.requestRefresh(appContext)
                 ChargeSpeedQuickSettingsTile.requestRefresh(appContext)
                 pendingResult.finish()
             }

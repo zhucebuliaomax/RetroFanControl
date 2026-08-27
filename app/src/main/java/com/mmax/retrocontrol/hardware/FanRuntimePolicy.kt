@@ -5,6 +5,7 @@ enum class ActiveFanSource { APPLICATION, USB, NONE }
 
 /** Pure runtime decisions shared by the service and unit tests. */
 object FanRuntimePolicy {
+    const val SCREEN_OFF_SETTLE_DELAY_MS = 5_000L
     const val OVERLAY_SAMPLE_INTERVAL_MS = 500L
     const val NORMAL_SAMPLE_INTERVAL_MS = 1_000L
     const val BELOW_START_SAMPLE_INTERVAL_MS = 3_000L
@@ -51,6 +52,10 @@ object FanRuntimePolicy {
     ): Boolean = screenOffSettled && !externalPowerConnected
 
     fun shouldSamplePresentation(screenOffSettled: Boolean): Boolean = !screenOffSettled
+
+    fun screenOffGraceElapsed(screenOffStartedAtMs: Long?, nowMs: Long): Boolean =
+        screenOffStartedAtMs != null &&
+            nowMs - screenOffStartedAtMs >= SCREEN_OFF_SETTLE_DELAY_MS
 
     fun responseIntervalMs(overlayVisible: Boolean): Long =
         if (overlayVisible) OVERLAY_RESPONSE_INTERVAL_MS else NORMAL_RESPONSE_INTERVAL_MS

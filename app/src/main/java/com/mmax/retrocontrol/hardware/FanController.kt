@@ -30,6 +30,11 @@ object FanController {
         val coolingStateReset: Boolean,
     )
 
+    data class CurveSwitchResult(
+        val coolingStateReset: Boolean,
+        val writeResult: WriteResult,
+    )
+
     private const val ERROR_OUTPUT_UNAVAILABLE = "FC-E10"
     private const val ERROR_OUTPUT_WRITE = "FC-E11"
     private const val ERROR_OUTPUT_VERIFY = "FC-E12"
@@ -120,15 +125,23 @@ object FanController {
         return reset
     }
 
+    /** Clears stale kernel demand immediately before applying a new curve output. */
+    fun switchCurveAndWritePercent(value: Double): CurveSwitchResult {
+        val coolingStateReset = KernelFanThermalController.releaseFanCoolingDemand()
+        return CurveSwitchResult(
+            coolingStateReset = coolingStateReset,
+            writeResult = writePercent(value),
+        )
+    }
+
     /** Stops the physical output and leaves the kernel cooling demand verified at zero. */
-    @Synchronized
     fun stopAndResetCoolingState(): StopResult {
         lastAppliedOutput = null
+        val coolingStateReset = KernelFanThermalController.releaseFanCoolingDemand()
         val physicalOutputStopped = when (writePercent(0.0)) {
             is WriteResult.Success -> true
             is WriteResult.Fault -> false
         }
-        val coolingStateReset = resetCoolingState()
         return StopResult(physicalOutputStopped, coolingStateReset)
     }
 

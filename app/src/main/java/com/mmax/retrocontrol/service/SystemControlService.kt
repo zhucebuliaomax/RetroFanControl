@@ -37,9 +37,6 @@ import com.mmax.retrocontrol.data.PerformanceTilePreferences
 import com.mmax.retrocontrol.data.PerformanceProfile
 import com.mmax.retrocontrol.data.PresetPreferences
 import com.mmax.retrocontrol.data.Prefs
-import com.mmax.retrocontrol.data.ChargingConnectionAction
-import com.mmax.retrocontrol.data.ChargingConnectionLogic
-import com.mmax.retrocontrol.data.ChargingControlPreferences
 import com.mmax.retrocontrol.data.ChargeSpeedPreferences
 import com.mmax.retrocontrol.data.UsbThermalFanControl
 import com.mmax.retrocontrol.data.UsbThermalFanCurvePreferences
@@ -66,11 +63,9 @@ import com.mmax.retrocontrol.tile.OverlayTileService
 import com.mmax.retrocontrol.tile.JoystickQuickSettingsTile
 import com.mmax.retrocontrol.tile.PerformanceQuickSettingsTile
 import com.mmax.retrocontrol.tile.ButtonLayoutQuickSettingsTile
-import com.mmax.retrocontrol.tile.ChargingQuickSettingsTile
 import com.mmax.retrocontrol.tile.ChargeSpeedQuickSettingsTile
 import com.mmax.retrocontrol.hardware.ChargeSpeedController
 import com.mmax.retrocontrol.hardware.BatteryConnectionReader
-import com.mmax.retrocontrol.hardware.BatteryConnectionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -85,7 +80,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
 
 /**
- * The foreground service owns fan, gamepad, joystick RGB, charging control, and CPU
+ * The foreground service owns fan, gamepad, joystick RGB, charging speed, and CPU
  * frequency-profile writes plus telemetry polling.
  *
  * CPU writes are limited to cpufreq policy minimum/maximum nodes. It never changes
@@ -101,8 +96,6 @@ class SystemControlService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val JOYSTICK_THERMAL_SAMPLE_INTERVAL_MS = 2_000L
         const val ACTION_UPDATE = "com.mmax.retrocontrol.UPDATE"
-        private const val ACTION_UPDATE_CHARGING =
-            "com.mmax.retrocontrol.UPDATE_CHARGING"
         const val ACTION_SET_PROJECTION_INTENT =
             "com.mmax.retrocontrol.SET_PROJECTION_INTENT"
         private const val ACTION_PREVIEW_JOYSTICK_PROFILE =
@@ -120,13 +113,6 @@ class SystemControlService : Service() {
         fun startOrUpdate(context: Context) {
             context.startForegroundService(
                 Intent(context, SystemControlService::class.java).setAction(ACTION_UPDATE)
-            )
-        }
-
-        /** Applies charging preferences without reloading any other hardware configuration. */
-        fun updateChargingControl(context: Context) {
-            context.startForegroundService(
-                Intent(context, SystemControlService::class.java).setAction(ACTION_UPDATE_CHARGING)
             )
         }
 
@@ -169,7 +155,6 @@ class SystemControlService : Service() {
     private var screenOffJob: Job? = null
     private var performanceJob: Job? = null
     private var buttonLayoutJob: Job? = null
-    private var chargingJob: Job? = null
     private var profileSwitchToast: Toast? = null
     private val overlayAdjustmentMutex = Mutex()
     private val fanLifecycleMutex = Mutex()
@@ -227,6 +212,12 @@ class SystemControlService : Service() {
     private var fanSuspendedForScreenOff = false
 
     @Volatile
+    private var screenOffStartedAtMs: Long? = null
+
+    @Volatile
+    private var screenOffGeneration = 0L
+
+    @Volatile
     private var performanceRequestInitialized = false
 
     @Volatile
@@ -243,7 +234,7 @@ class SystemControlService : Service() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     disableOverlayForScreenOff()
-                    scheduleScreenOffSuspend()
+                    beginScreenOffGracePeriod()
                     joystickEffects.suspendForScreenOff()
                 }
                 Intent.ACTION_USER_PRESENT -> {
@@ -256,12 +247,18 @@ class SystemControlService : Service() {
 
     private val chargingReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != Intent.ACTION_BATTERY_CHANGED) return
-            val battery = BatteryConnectionReader.read(applicationContext)
-            val action = ChargingConnectionLogic.action(
-                wasConnected = lastChargingPowerConnected,
-                isConnected = battery.powerConnected,
-                preserveEnabled = ChargingControlPreferences.isPreserveEnabled(prefs),
+            val actionName = intent?.action
+            if (actionName != Intent.ACTION_BATTERY_CHANGED &&
+                actionName != Intent.ACTION_POWER_CONNECTED &&
+                actionName != Intent.ACTION_POWER_DISCONNECTED
+            ) return
+            val observedBattery = BatteryConnectionReader.read(applicationContext)
+            val battery = observedBattery.copy(
+                powerConnected = when (actionName) {
+                    Intent.ACTION_POWER_CONNECTED -> true
+                    Intent.ACTION_POWER_DISCONNECTED -> false
+                    else -> observedBattery.powerConnected
+                },
             )
             val powerChanged = lastChargingPowerConnected != battery.powerConnected
             lastChargingPowerConnected = battery.powerConnected
@@ -270,17 +267,6 @@ class SystemControlService : Service() {
                 scope.launch { reconcileScreenOffFanRuntime() }
             }
             joystickEffects.onBatteryLevelChanged(battery.level)
-            when (action) {
-                ChargingConnectionAction.NONE -> Unit
-                ChargingConnectionAction.RESET_TO_NORMAL -> {
-                    ChargingControlPreferences.resetSession(prefs)
-                }
-                ChargingConnectionAction.BEGIN_PRESERVED_SESSION -> {
-                    ChargingControlPreferences.beginPreservedSession(prefs)
-                }
-            }
-            applyChargingControl(battery)
-            ChargingQuickSettingsTile.requestRefresh(applicationContext)
             ChargeSpeedQuickSettingsTile.requestRefresh(applicationContext)
         }
     }
@@ -351,18 +337,6 @@ class SystemControlService : Service() {
             Prefs.AMBILIGHT_LEFT_STICK_LAYOUT -> joystickEffects.setAmbilightLeftStickLayout(
                 AmbilightPreferences.leftStickLayout(prefs)
             )
-            Prefs.CHARGING_MODE,
-            Prefs.CHARGING_THRESHOLD -> applyChargingControl()
-            Prefs.PRESERVE_BYPASS_CHARGING -> {
-                if (
-                    ChargingControlPreferences.isPreserveEnabled(prefs) &&
-                    BatteryConnectionReader.read(this).powerConnected
-                ) {
-                    ChargingControlPreferences.beginPreservedSession(prefs)
-                }
-                applyChargingControl()
-                ChargingQuickSettingsTile.requestRefresh(applicationContext)
-            }
             Prefs.SLOW_CHARGING_ENABLED -> applyChargeSpeed()
             Prefs.OVERLAY_ENABLED -> {
                 loadOverlayPreference()
@@ -401,7 +375,11 @@ class SystemControlService : Service() {
         ContextCompat.registerReceiver(
             this,
             chargingReceiver,
-            IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+            IntentFilter().apply {
+                addAction(Intent.ACTION_BATTERY_CHANGED)
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+            },
             ContextCompat.RECEIVER_EXPORTED,
         )
         chargingReceiverRegistered = true
@@ -421,12 +399,10 @@ class SystemControlService : Service() {
         PerformanceQuickSettingsTile.requestRefresh(applicationContext)
         ButtonLayoutQuickSettingsTile.requestRefresh(applicationContext)
         OverlayTileService.requestRefresh(applicationContext)
-        ChargingQuickSettingsTile.requestRefresh(applicationContext)
         ChargeSpeedQuickSettingsTile.requestRefresh(applicationContext)
-        applyChargingControl()
         applyChargeSpeed()
         if (!getSystemService(PowerManager::class.java).isInteractive) {
-            scheduleScreenOffSuspend()
+            beginScreenOffGracePeriod()
             joystickEffects.suspendForScreenOff()
         }
     }
@@ -438,10 +414,8 @@ class SystemControlService : Service() {
                 loadJoystickPreferences(force = true)
                 applyButtonLayout(force = true)
                 applyPerformanceProfile(force = true)
-                applyChargingControl()
                 applyChargeSpeed()
             }
-            ACTION_UPDATE_CHARGING -> applyChargingControl()
             ACTION_SET_PROJECTION_INTENT -> {
                 val token = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(EXTRA_PROJECTION_INTENT, Intent::class.java)
@@ -493,7 +467,6 @@ class SystemControlService : Service() {
         fanJob?.cancel()
         performanceJob?.cancel()
         buttonLayoutJob?.cancel()
-        chargingJob?.cancel()
         profileSwitchToast?.cancel()
         profileSwitchToast = null
         overlay?.hide()
@@ -550,15 +523,6 @@ class SystemControlService : Service() {
         )
     }
 
-    private fun applyChargingControl(batteryOverride: BatteryConnectionState? = null) {
-        chargingJob?.cancel()
-        chargingJob = scope.launch {
-            ChargingControlCoordinator.apply(applicationContext, prefs, batteryOverride)
-            ChargingQuickSettingsTile.requestRefresh(applicationContext)
-            ChargeSpeedQuickSettingsTile.requestRefresh(applicationContext)
-        }
-    }
-
     private fun applyChargeSpeed() {
         scope.launch {
             ChargeSpeedController.setSlowChargingEnabled(
@@ -584,7 +548,11 @@ class SystemControlService : Service() {
                 KernelFanThermalController.ApplyResult.Success -> {
                     fanControlReady = true
                     applicationFanRevision++
+                    usbFanRevision++
                     clearFanControlFault()
+                    if (fanSuspendedForScreenOff) {
+                        reconcileScreenOffFanRuntime()
+                    }
                 }
                 is KernelFanThermalController.ApplyResult.Fault -> {
                     reportFanControlFault(result.code)
@@ -854,6 +822,19 @@ class SystemControlService : Service() {
 
             while (isActive) {
                 val now = android.os.SystemClock.elapsedRealtime()
+                if (!fanSuspendedForScreenOff &&
+                    !getSystemService(PowerManager::class.java).isInteractive
+                ) {
+                    val observedAt = screenOffStartedAtMs
+                    if (observedAt == null) {
+                        beginScreenOffGracePeriod(now)
+                    } else if (FanRuntimePolicy.screenOffGraceElapsed(observedAt, now)) {
+                        val generation = screenOffGeneration
+                        scope.launch { settleScreenOffRuntime(generation) }
+                        delay(300L)
+                        continue
+                    }
+                }
                 val presentationSamplingEnabled =
                     FanRuntimePolicy.shouldSamplePresentation(fanSuspendedForScreenOff)
                 if (presentationSamplingEnabled && now - lastFrequencyReadMs >= 500L) {
@@ -903,9 +884,6 @@ class SystemControlService : Service() {
                 }
                 val sourceChanged = selectedSource != activeSource
                 val configChanged = revision != appliedRevision
-                if ((sourceChanged || configChanged) && !FanController.resetCoolingState()) {
-                    Log.w(TAG, "Unable to reset stale pwm-fan cooling state")
-                }
                 val sampleInterval = FanRuntimePolicy.sampleIntervalMs(
                     source = selectedSource,
                     overlayVisible = overlayVisible,
@@ -982,7 +960,16 @@ class SystemControlService : Service() {
                 }
 
                 if (outputToApply != null) {
-                    when (val write = FanController.writePercent(outputToApply)) {
+                    val write = if (sourceChanged || configChanged) {
+                        FanController.switchCurveAndWritePercent(outputToApply).also { switched ->
+                            if (!switched.coolingStateReset) {
+                                Log.w(TAG, "Unable to reset stale pwm-fan cooling state")
+                            }
+                        }.writeResult
+                    } else {
+                        FanController.writePercent(outputToApply)
+                    }
+                    when (write) {
                         is FanController.WriteResult.Success -> {
                             fanPercent = write.percent
                             clearFanControlFault()
@@ -1180,63 +1167,81 @@ class SystemControlService : Service() {
 
     private fun Int.sign(): Int = if (this < 0) -1 else 1
 
-    private fun scheduleScreenOffSuspend() {
+    private fun beginScreenOffGracePeriod(
+        nowMs: Long = android.os.SystemClock.elapsedRealtime(),
+    ) {
         screenOffJob?.cancel()
+        screenOffStartedAtMs = nowMs
+        val generation = ++screenOffGeneration
         screenOffJob = scope.launch {
-            delay(5_000L)
-            if (!fanSuspendedForScreenOff) {
-                fanSuspendedForScreenOff = true
-                foregroundJob?.cancelAndJoin()
-                foregroundJob = null
-                clearFrequencyTelemetryForScreenOff()
-                reconcileScreenOffFanRuntime()
-            }
+            delay(FanRuntimePolicy.SCREEN_OFF_SETTLE_DELAY_MS)
+            settleScreenOffRuntime(generation)
         }
     }
 
     private fun resumeFanAfterUnlock() {
         screenOffJob?.cancel()
         screenOffJob = null
-        if (fanSuspendedForScreenOff) {
-            fanSuspendedForScreenOff = false
-            startForegroundAppMonitor()
-            scope.launch {
-                fanLifecycleMutex.withLock {
-                    if (fanJob?.isActive != true) startFanLoop()
-                }
+        screenOffStartedAtMs = null
+        screenOffGeneration++
+        scope.launch {
+            fanLifecycleMutex.withLock {
+                if (!fanSuspendedForScreenOff) return@withLock
+                fanSuspendedForScreenOff = false
+                startForegroundAppMonitor()
+                if (fanJob?.isActive != true) startFanLoop()
             }
+        }
+    }
+
+    private suspend fun settleScreenOffRuntime(expectedGeneration: Long) {
+        fanLifecycleMutex.withLock {
+            if (expectedGeneration != screenOffGeneration || screenOffStartedAtMs == null) {
+                return@withLock
+            }
+            if (!fanSuspendedForScreenOff) {
+                fanSuspendedForScreenOff = true
+                foregroundJob?.cancelAndJoin()
+                foregroundJob = null
+                clearFrequencyTelemetryForScreenOff()
+            }
+            reconcileScreenOffFanRuntimeLocked()
         }
     }
 
     private suspend fun reconcileScreenOffFanRuntime() {
         fanLifecycleMutex.withLock {
             if (!fanSuspendedForScreenOff) return@withLock
-            if (FanRuntimePolicy.shouldSuspendAllSampling(
-                    screenOffSettled = true,
-                    externalPowerConnected = lastChargingPowerConnected,
-                )
-            ) {
-                fanJob?.cancelAndJoin()
-                fanJob = null
-                val stop = FanController.stopAndResetCoolingState()
-                if (!stop.physicalOutputStopped) {
-                    Log.w(TAG, "Unable to verify stopped physical fan output")
-                }
-                if (!stop.coolingStateReset) {
-                    Log.w(TAG, "Unable to verify pwm-fan cooling state reset")
-                }
-                TelemetryRepository.updateThermal(
-                    thermal = ThermalSnapshot(),
-                    fanPercent = 0,
-                    fanAdjustEnabled = false,
-                    activeCurveName = fanConfig.activeProfile
-                        ?.displayName(this@SystemControlService)
-                        .orEmpty(),
-                    activeCurvePoints = fanConfig.activeProfile?.points.orEmpty(),
-                )
-            } else if (fanJob?.isActive != true) {
-                startFanLoop()
+            reconcileScreenOffFanRuntimeLocked()
+        }
+    }
+
+    private suspend fun reconcileScreenOffFanRuntimeLocked() {
+        if (FanRuntimePolicy.shouldSuspendAllSampling(
+                screenOffSettled = true,
+                externalPowerConnected = lastChargingPowerConnected,
+            )
+        ) {
+            fanJob?.cancelAndJoin()
+            fanJob = null
+            val stop = FanController.stopAndResetCoolingState()
+            if (!stop.physicalOutputStopped) {
+                Log.w(TAG, "Unable to verify stopped physical fan output")
             }
+            if (!stop.coolingStateReset) {
+                Log.w(TAG, "Unable to verify pwm-fan cooling state reset")
+            }
+            TelemetryRepository.updateThermal(
+                thermal = ThermalSnapshot(),
+                fanPercent = 0,
+                fanAdjustEnabled = false,
+                activeCurveName = fanConfig.activeProfile
+                    ?.displayName(this@SystemControlService)
+                    .orEmpty(),
+                activeCurvePoints = fanConfig.activeProfile?.points.orEmpty(),
+            )
+        } else if (fanJob?.isActive != true) {
+            startFanLoop()
         }
     }
 

@@ -38,6 +38,21 @@ zero.
 2. Writes `0` to its `cur_state` and verifies the value by readback.
 3. Clears RetroControl's cached last-applied physical output.
 
+Curve changes use the combined `switchCurveAndWritePercent()` operation. It
+clears and verifies `cur_state=0`, invalidates the direct-PWM cache, and applies
+the first output of the new curve immediately afterward. Fan lifecycle actions
+are serialized by the service so another stop/start action cannot be interleaved
+between the stale-state reset and the new physical output.
+
+RP6's `step_wise` governor can retain an internal cooling-instance target even
+after every fan trip is raised to 125°C. A direct `cur_state=0` write is then
+immediately overwritten by the retained target (observed as state 7). Before
+clearing the state, RetroControl briefly rebinds each enabled fan-owning zone to
+the `user_space` governor, clears the state, and restores the original governor.
+The whole operation is one root-shell transaction with an exit trap that
+restores every original governor on failure. CPU/GPU zones remain enabled and
+their non-fan thermal protections continue under their original governors.
+
 The fan loop calls this reset before applying a curve when either condition is
 true:
 
@@ -58,6 +73,18 @@ screen-off grace period. It invalidates the physical-output cache, forces and
 verifies a zero physical fan output, then writes and verifies `cur_state=0`.
 Before calling it, the service cancels and joins the fan loop so an in-flight
 sample cannot restore a nonzero output after shutdown.
+
+The fan loop also checks the real interactive display state while it is active.
+If the screen-off broadcast or its delayed coroutine is deferred, this fallback
+still settles the runtime after the same five-second grace period. A generation
+token prevents an expired screen-off task from suspending fan control after the
+user has unlocked the device.
+
+Both battery-state and explicit power connected/disconnected broadcasts feed
+the same serialized screen-off reconciliation. While screen-off and powered,
+the USB thermal curve runs at the normal one-second thermal sampling cadence.
+Unplugging cancels and joins that loop, then leaves both `pwm1` and `cur_state`
+verified at zero until user-present unlock.
 
 While screen-off is settled, cable changes and unlock are serialized through a
 single fan-lifecycle mutex. Connecting power restarts USB thermal control;

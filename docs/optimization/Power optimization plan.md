@@ -117,7 +117,7 @@ Because normal USB temperature stays near its threshold, charging state—not di
 
 - Frequency Profile: remain dormant after verified application; current-frequency sampling belongs only to visible telemetry.
 - Button Layout: retain event-driven compare/write/verify; avoid unnecessary forced reads on generic service updates.
-- Charging threshold: retain battery-event-driven conditional writes and verification.
+- Charging speed: retain event-driven writes and restore the saved selection on power connection.
 - Quick Settings tiles: refresh on relevant state changes rather than from unrelated control paths.
 
 ## Validation matrix

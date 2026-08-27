@@ -48,7 +48,7 @@ When the detected package changes, the service resolves and potentially reapplie
 | Foreground-package detection | 1 s | Stops after 5 s | One full activity dumpsys; sometimes a second window dumpsys |
 | Foreground notification update | Event driven | Event driven | NotificationManager update on resolved-state changes |
 | Joystick RGB effects | Mode dependent | Stopped immediately | See the joystick document |
-| Charging threshold | Event driven | Continues on battery events | Conditional sysfs read/write/verification |
+| Charging speed | Event driven | Restored on power connection | One verified sysfs write when selection changes |
 
 The process does not explicitly acquire a wake lock. Android deep suspend can therefore defer coroutine timers. Nevertheless, while the device is awake, charging, or being woken by another component, these loops create avoidable CPU, Binder, root-shell, and sysfs activity.
 
@@ -75,9 +75,10 @@ The desired notification model is a low-churn status summary of the four resolve
 
 The overlay consumes thermal, fan, and CPU-frequency telemetry. It provides fan and frequency quick adjustment. The current service reads current CPU frequencies whether or not the overlay is enabled. CPU-frequency sampling is only operationally necessary while the overlay is visible; dashboard presentation can use a slower or lifecycle-bound stream if live values remain desirable there.
 
-## Charging and USB thermal roles
+## Charging speed and USB thermal roles
 
-Charging threshold control is event driven. It reads sticky `ACTION_BATTERY_CHANGED` state and writes `/sys/class/qcom-battery/charging_enabled` only when necessary, then verifies the value.
+Charging-speed selection is event driven. The saved rapid/slow preference is applied when power is
+connected and restored after boot when slow charging is selected.
 
 USB thermal fan control shares the fan coroutine but reads only the selected USB
 sensor. It is eligible only while external power is connected. Interactive USB

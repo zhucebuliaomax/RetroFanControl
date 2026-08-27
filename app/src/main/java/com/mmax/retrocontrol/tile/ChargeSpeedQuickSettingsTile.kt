@@ -2,7 +2,6 @@ package com.mmax.retrocontrol.tile
 
 import android.content.ComponentName
 import android.content.Context
-import android.content.SharedPreferences
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
@@ -13,8 +12,6 @@ import android.widget.Toast
 import com.mmax.retrocontrol.R
 import com.mmax.retrocontrol.RootAccessManager
 import com.mmax.retrocontrol.data.ChargeSpeedPreferences
-import com.mmax.retrocontrol.data.ChargingControlLogic
-import com.mmax.retrocontrol.data.ChargingControlPreferences
 import com.mmax.retrocontrol.data.Prefs
 import com.mmax.retrocontrol.hardware.BatteryConnectionReader
 import com.mmax.retrocontrol.hardware.BatteryConnectionState
@@ -22,7 +19,7 @@ import com.mmax.retrocontrol.hardware.ChargeSpeedController
 import com.topjohnwu.superuser.Shell
 import java.lang.ref.WeakReference
 
-/** Tap switches between the RP6 default rapid charge and an approximately 10 W slow charge. */
+/** Tap switches between the RP6 default rapid charge and slow charge. */
 class ChargeSpeedQuickSettingsTile : TileService() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -40,7 +37,7 @@ class ChargeSpeedQuickSettingsTile : TileService() {
     override fun onClick() {
         super.onClick()
         val prefs = getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE)
-        if (!isActivelyCharging(prefs, BatteryConnectionReader.read(this))) {
+        if (!isActivelyCharging(BatteryConnectionReader.read(this))) {
             Toast.makeText(this, R.string.charge_speed_not_charging, Toast.LENGTH_SHORT).show()
             updateTile()
             return
@@ -92,8 +89,7 @@ class ChargeSpeedQuickSettingsTile : TileService() {
         ),
     ) {
         val battery = BatteryConnectionReader.read(this)
-        val prefs = getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE)
-        val charging = isActivelyCharging(prefs, battery)
+        val charging = isActivelyCharging(battery)
         qsTile?.apply {
             icon = Icon.createWithResource(
                 applicationContext,
@@ -118,16 +114,8 @@ class ChargeSpeedQuickSettingsTile : TileService() {
         }
     }
 
-    private fun isActivelyCharging(
-        prefs: SharedPreferences,
-        battery: BatteryConnectionState,
-    ): Boolean {
-        val chargingRequested = ChargingControlLogic.decide(
-            ChargingControlPreferences.load(prefs),
-            battery.level,
-        ).chargingEnabled
-        return battery.powerConnected && battery.charging && chargingRequested
-    }
+    private fun isActivelyCharging(battery: BatteryConnectionState): Boolean =
+        battery.powerConnected && battery.charging
 
     companion object {
         @Volatile

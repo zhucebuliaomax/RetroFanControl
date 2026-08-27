@@ -21,13 +21,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,14 +51,6 @@ import com.mmax.retrocontrol.designsystem.SettingsSectionTitle
 import com.mmax.retrocontrol.designsystem.SettingsTokens
 import com.mmax.retrocontrol.designsystem.SettingsStandaloneFooterText
 import com.mmax.retrocontrol.designsystem.bringIntoViewOnFocus
-import com.mmax.retrocontrol.designsystem.settingsSegmentedShapes
-import kotlin.math.roundToInt
-
-private const val CHARGING_THRESHOLD_MIN = 50
-private const val CHARGING_THRESHOLD_MAX = 100
-private const val CHARGING_THRESHOLD_STEP = 5
-private const val CHARGING_THRESHOLD_STEP_COUNT =
-    (CHARGING_THRESHOLD_MAX - CHARGING_THRESHOLD_MIN) / CHARGING_THRESHOLD_STEP - 1
 
 data class AuthorizationUiState(
     val telemetryOverlayEnabled: Boolean,
@@ -71,8 +60,6 @@ data class AuthorizationUiState(
     val thermalProtectionDisabled: Boolean,
     val overlayPermissionGranted: Boolean,
     val ambilightLeftStickLower: Boolean,
-    val preserveBypassCharging: Boolean,
-    val chargingThreshold: Int,
 )
 
 data class PermissionsUiState(
@@ -182,8 +169,6 @@ fun AuthorizationManagementSection(
     onUsbThermalFanCurveClick: () -> Unit,
     onThermalProtectionDisabledChange: (Boolean) -> Unit,
     onAmbilightLeftStickLowerChange: (Boolean) -> Unit,
-    onPreserveBypassChargingChange: (Boolean) -> Unit,
-    onChargingThresholdChange: (Int) -> Unit,
     onExportData: () -> Unit,
     onImportData: () -> Unit,
     onResetData: () -> Unit,
@@ -191,8 +176,6 @@ fun AuthorizationManagementSection(
     telemetryOverlayModifier: Modifier = Modifier,
     autoStartModifier: Modifier = Modifier,
     profileSwitchToastsModifier: Modifier = Modifier,
-    preserveBypassChargingModifier: Modifier = Modifier,
-    chargingThresholdModifier: Modifier = Modifier,
     ambilightModifier: Modifier = Modifier,
     usbThermalModifier: Modifier = Modifier,
     usbThermalFanCurveModifier: Modifier = Modifier,
@@ -202,10 +185,6 @@ fun AuthorizationManagementSection(
     resetDataModifier: Modifier = Modifier,
 ) {
     var showAmbilightLayoutDialog by remember { mutableStateOf(false) }
-    var chargingThreshold by remember { mutableIntStateOf(state.chargingThreshold) }
-    LaunchedEffect(state.chargingThreshold) {
-        chargingThreshold = state.chargingThreshold
-    }
     SettingsSegmentGroup(modifier) {
         SettingsPreferenceRow(
             index = 0,
@@ -221,65 +200,6 @@ fun AuthorizationManagementSection(
                 )
             },
         )
-    }
-    Spacer(Modifier.height(20.dp))
-    SettingsSegmentGroup {
-        SettingsPreferenceRow(
-            index = 0,
-            count = 2,
-            title = stringResource(R.string.authorization_preserve_bypass_charging),
-            summary = stringResource(R.string.authorization_preserve_bypass_charging_summary),
-            onClick = {
-                onPreserveBypassChargingChange(!state.preserveBypassCharging)
-            },
-            modifier = preserveBypassChargingModifier,
-            trailingContent = {
-                Switch(
-                    checked = state.preserveBypassCharging,
-                    onCheckedChange = onPreserveBypassChargingChange,
-                    modifier = Modifier.focusProperties { canFocus = false },
-                )
-            },
-        )
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = settingsSegmentedShapes(index = 1, count = 2).shape,
-            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        ) {
-            Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = stringResource(R.string.authorization_charging_threshold),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = stringResource(
-                            R.string.authorization_charging_threshold_value,
-                            chargingThreshold,
-                        ),
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Slider(
-                    value = chargingThreshold.toFloat(),
-                    onValueChange = { value ->
-                        chargingThreshold = (value / CHARGING_THRESHOLD_STEP).roundToInt()
-                            .times(CHARGING_THRESHOLD_STEP)
-                            .coerceIn(CHARGING_THRESHOLD_MIN, CHARGING_THRESHOLD_MAX)
-                    },
-                    onValueChangeFinished = {
-                        onChargingThresholdChange(chargingThreshold)
-                    },
-                    valueRange = CHARGING_THRESHOLD_MIN.toFloat()..
-                        CHARGING_THRESHOLD_MAX.toFloat(),
-                    steps = CHARGING_THRESHOLD_STEP_COUNT,
-                    modifier = chargingThresholdModifier
-                        .fillMaxWidth()
-                        .bringIntoViewOnFocus(),
-                )
-            }
-        }
     }
     Spacer(Modifier.height(20.dp))
     SettingsSegmentGroup {
