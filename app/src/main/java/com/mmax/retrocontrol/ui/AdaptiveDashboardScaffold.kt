@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.plus
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -302,15 +303,15 @@ internal fun AdaptiveDashboardScaffold(
 private fun DashboardPane(
     pageColor: Color,
     floatingAction: @Composable () -> Unit = {},
-    content: @Composable () -> Unit,
+    content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = pageColor,
         floatingActionButton = floatingAction,
     ) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).focusGroup()) {
-            FocusScrollMargin { content() }
+        Box(Modifier.fillMaxSize().consumeWindowInsets(insets).focusGroup()) {
+            FocusScrollMargin { content(insets) }
         }
     }
 }
@@ -325,7 +326,7 @@ private fun DashboardHeading(
         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     val colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
-    // The pane already applies system insets outside the scrolling content.
+    // The scroll container includes the top system inset before the heading.
     val insets = WindowInsets(0, 0, 0, 0)
     if (onBack != null || LocalConfiguration.current.screenHeightDp < 600) {
         TopAppBar(
@@ -353,9 +354,9 @@ private fun DashboardPage(
     floatingAction: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
-    DashboardPane(pageColor, floatingAction) {
+    DashboardPane(pageColor, floatingAction) { insets ->
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(insets),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             DashboardHeading(title, onBack)
@@ -611,11 +612,11 @@ private fun AppListPane(
             state.scrollToItem(index + 1) // The page heading is the first item.
         }
     }
-    DashboardPane(pageColor) {
+    DashboardPane(pageColor) { insets ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = state,
-            contentPadding = PaddingValues(bottom = 8.dp),
+            contentPadding = insets + PaddingValues(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
             item {
