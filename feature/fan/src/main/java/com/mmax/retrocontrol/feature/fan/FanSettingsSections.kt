@@ -91,16 +91,17 @@ fun FanProfilesAddCurveButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val label = stringResource(R.string.fanfeature_add_curve)
     ExtendedFloatingActionButton(
         onClick = onClick,
         modifier = modifier,
         icon = {
             Icon(
                 imageVector = Icons.Default.Add,
-                contentDescription = null,
+                contentDescription = label,
             )
         },
-        text = { Text(stringResource(R.string.fanfeature_add_curve)) },
+        text = { Text(label) },
     )
 }
 

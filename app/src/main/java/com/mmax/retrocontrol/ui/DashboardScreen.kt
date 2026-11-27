@@ -268,7 +268,6 @@ fun DashboardScreen(
         List(presetIds.size) { FocusRequester() }
     }
     val addPresetFocusRequester = remember { FocusRequester() }
-    val appFocusRequester = remember { FocusRequester() }
     val settingsFocusRequesters = remember { List(12) { FocusRequester() } }
     val permissionsFocusRequesters = remember { List(5) { FocusRequester() } }
     val githubFocusRequester = remember { FocusRequester() }
@@ -278,7 +277,6 @@ fun DashboardScreen(
     val controlFocusRequesters = remember {
         List(ControlModule.entries.size) { FocusRequester() }
     }
-    val emptyDetailFocusRequester = remember { FocusRequester() }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -521,8 +519,6 @@ fun DashboardScreen(
         onAppSelected = { selectedApp = it },
         navigationFocusRequesters = navigationFocusRequesters,
         controlFocusRequesters = controlFocusRequesters,
-        appFocusRequester = appFocusRequester,
-        emptyDetailFocusRequester = emptyDetailFocusRequester,
         fanContent = {
             FanProfilesSection(
                 state = FanProfileSectionState(

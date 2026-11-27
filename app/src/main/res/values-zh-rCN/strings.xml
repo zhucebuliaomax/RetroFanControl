@@ -9,7 +9,7 @@
     <string name="nav_permissions">权限</string>
     <string name="control_title">控制项</string>
     <string name="controls_summary">添加自定义控制项，并通过配置自由组合。</string>
-    <string name="apps_summary">为每个应用设置自定义控制项。</string>
+    <string name="apps_summary">选择一个应用以设置其控制方案。</string>
     <string name="control_preset">配置</string>
     <string name="control_fan">风扇曲线</string>
     <string name="control_joystick">摇杆</string>
@@ -18,7 +18,7 @@
     <string name="profile_notification">通知</string>
     <string name="option_on">开</string>
     <string name="option_off">关</string>
-    <string name="control_back">返回控制模块</string>
+    <string name="back_to_list">返回列表</string>
     <string name="app_default_preset">默认配置</string>
     <string name="game_profile">游戏配置</string>
     <string name="non_game_profile">其他应用配置</string>

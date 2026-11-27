@@ -176,7 +176,9 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "com.mmax.retrocontrol"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     signingConfigs {
         create("release") {
@@ -193,8 +195,8 @@ android {
         applicationId = "com.mmax.retrocontrol"
         minSdk = 26
         targetSdk = 37
-        versionCode = 20041
-        versionName = "2.0.0 beta 41"
+        versionCode = 20042
+        versionName = "2.0.0 beta 42"
     }
 
     buildTypes {
@@ -259,6 +261,7 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.material3.adaptive.navigation.suite)
   implementation(libs.androidx.compose.material3.adaptive)
+  implementation(libs.androidx.compose.material3.adaptive.layout)
   implementation(libs.androidx.compose.material.icons.extended)
 
   // Tooling

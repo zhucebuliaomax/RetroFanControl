@@ -154,11 +154,12 @@ fun AddPresetButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val label = stringResource(R.string.add_preset)
     ExtendedFloatingActionButton(
         onClick = onClick,
         modifier = modifier,
-        icon = { Icon(Icons.Default.Add, contentDescription = null) },
-        text = { Text(stringResource(R.string.add_preset)) },
+        icon = { Icon(Icons.Default.Add, contentDescription = label) },
+        text = { Text(label) },
     )
 }
 

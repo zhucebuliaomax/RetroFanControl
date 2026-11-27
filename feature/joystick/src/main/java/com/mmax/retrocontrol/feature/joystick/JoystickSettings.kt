@@ -159,11 +159,12 @@ fun AddJoystickProfileButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val label = stringResource(R.string.joystick_add_profile)
     ExtendedFloatingActionButton(
         onClick = onClick,
         modifier = modifier,
-        icon = { Icon(Icons.Default.Add, contentDescription = null) },
-        text = { Text(stringResource(R.string.joystick_add_profile)) },
+        icon = { Icon(Icons.Default.Add, contentDescription = label) },
+        text = { Text(label) },
     )
 }
 

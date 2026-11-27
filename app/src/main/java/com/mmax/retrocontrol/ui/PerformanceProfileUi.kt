@@ -105,11 +105,12 @@ fun AddPerformanceProfileButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val label = stringResource(R.string.add_performance_profile)
     ExtendedFloatingActionButton(
         onClick = onClick,
         modifier = modifier,
-        icon = { Icon(Icons.Default.Add, contentDescription = null) },
-        text = { Text(stringResource(R.string.add_performance_profile)) },
+        icon = { Icon(Icons.Default.Add, contentDescription = label) },
+        text = { Text(label) },
     )
 }
 

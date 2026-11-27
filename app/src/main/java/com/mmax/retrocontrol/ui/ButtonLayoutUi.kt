@@ -130,11 +130,12 @@ fun ButtonLayoutProfilesSection(
 
 @Composable
 fun AddButtonLayoutProfileButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val label = stringResource(R.string.add_button_layout)
     ExtendedFloatingActionButton(
         onClick = onClick,
         modifier = modifier,
-        icon = { Icon(Icons.Default.Add, contentDescription = null) },
-        text = { Text(stringResource(R.string.add_button_layout)) },
+        icon = { Icon(Icons.Default.Add, contentDescription = label) },
+        text = { Text(label) },
     )
 }
 
