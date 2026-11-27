@@ -11,27 +11,12 @@ class DashboardSurfaceColorsTest {
     private val schemes = listOf(expressiveLightColorScheme(), darkColorScheme())
 
     @Test
-    fun listAndDetailShareThePageBackgroundWhenShownSeparately() {
+    fun navigationAndPageUseTwoDistinctSurfacesInBothThemes() {
         for (scheme in schemes) {
-            val colors = scheme.dashboardSurfaceColors(showBothPanes = false)
-            assertEquals(scheme.surface, colors.list)
-            assertEquals(scheme.surface, colors.detail)
-            assertEquals(scheme.surfaceContainer, colors.rail)
-            assertEquals(scheme.surfaceContainer, colors.listItem)
-        }
-    }
-
-    @Test
-    fun sideBySidePanesGetBrighterFromNavigationToContentInBothThemes() {
-        for (scheme in schemes) {
-            val colors = scheme.dashboardSurfaceColors(showBothPanes = true)
-            assertEquals(scheme.surfaceDim, colors.rail)
-            assertEquals(scheme.surfaceContainer, colors.list)
-            assertEquals(scheme.surfaceBright, colors.detail)
-            assertEquals(scheme.surface, colors.listItem)
-            assertTrue(colors.listItem != colors.list && colors.listItem != scheme.secondaryContainer)
-            assertTrue(colors.rail.luminance() < colors.list.luminance())
-            assertTrue(colors.list.luminance() < colors.detail.luminance())
+            val colors = scheme.dashboardSurfaceColors()
+            assertEquals(scheme.surfaceContainer, colors.navigation)
+            assertEquals(scheme.surfaceBright, colors.page)
+            assertTrue(colors.navigation.luminance() < colors.page.luminance())
         }
     }
 }
