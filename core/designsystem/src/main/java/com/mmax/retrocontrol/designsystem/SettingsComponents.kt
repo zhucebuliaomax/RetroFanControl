@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemColors
@@ -204,7 +205,7 @@ fun SecondaryMenuListItem(
     SegmentedListItem(
         onClick = onClick,
         shapes = shapes,
-        colors = colors ?: ListItemDefaults.segmentedColors(),
+        colors = colors ?: settingsSegmentedColors(),
         trailingContent = trailingContent,
         leadingContent = leadingContent,
         supportingContent = supportingContent,
@@ -230,6 +231,7 @@ fun SecondaryMenuSelectableListItem(
     SegmentedListItem(
         selected = selected,
         onClick = onClick,
+        colors = settingsSegmentedColors(),
         shapes = settingsSegmentedShapes(index, count),
         trailingContent = trailingContent,
         supportingContent = supportingContent,
@@ -312,6 +314,10 @@ private fun secondaryMenuItemShapes(index: Int, count: Int): ListItemShapes =
 @Composable
 fun settingsSegmentedShapes(index: Int, count: Int): ListItemShapes =
     ListItemDefaults.segmentedShapes(index = index, count = count)
+
+@Composable
+fun settingsSegmentedColors(): ListItemColors =
+    ListItemDefaults.segmentedColors(containerColor = CardDefaults.cardColors().containerColor)
 
 @Composable
 fun SettingsSegmentScope.SettingsPreferenceRow(

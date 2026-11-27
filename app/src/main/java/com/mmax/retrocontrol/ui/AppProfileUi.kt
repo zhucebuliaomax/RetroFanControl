@@ -11,7 +11,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,9 +23,8 @@ import androidx.compose.ui.unit.dp
 import com.mmax.retrocontrol.R
 import com.mmax.retrocontrol.data.AppControlProfile
 import com.mmax.retrocontrol.designsystem.SettingsListDialog
-import com.mmax.retrocontrol.designsystem.settingsSegmentedShapes
+import com.mmax.retrocontrol.designsystem.SecondaryMenuListItem
 import com.mmax.retrocontrol.designsystem.SettingsSectionTitle
-import com.mmax.retrocontrol.designsystem.bringIntoViewOnFocus
 
 data class AppProfileChoice(
     val id: String?,
@@ -284,16 +282,13 @@ private fun SettingRow(
     count: Int,
     onClick: () -> Unit,
 ) {
-    SegmentedListItem(
+    SecondaryMenuListItem(
+        index = index,
+        count = count,
         onClick = onClick,
-        shapes = settingsSegmentedShapes(
-            index = index,
-            count = count,
-        ),
         content = { Text(title) },
         supportingContent = summary?.let { value -> { Text(value) } },
         trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
-        modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
     )
 }
 

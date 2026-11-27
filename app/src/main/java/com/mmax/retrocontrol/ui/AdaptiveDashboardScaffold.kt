@@ -49,6 +49,7 @@ import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.WideNavigationRailDefaults
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
@@ -58,6 +59,7 @@ import androidx.compose.material3.adaptive.layout.PaneScaffoldDirective
 import androidx.compose.material3.adaptive.layout.ThreePaneScaffoldDestinationItem
 import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
 import androidx.compose.material3.adaptive.layout.calculateThreePaneScaffoldValue
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
@@ -77,6 +79,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -91,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import com.mmax.retrocontrol.R
 import com.mmax.retrocontrol.designsystem.FocusScrollMargin
 import com.mmax.retrocontrol.designsystem.bringIntoViewOnFocus
+import com.mmax.retrocontrol.designsystem.settingsSegmentedColors
 import com.mmax.retrocontrol.designsystem.settingsSegmentedShapes
 
 private enum class AppListFilter {
@@ -171,6 +175,7 @@ internal fun AdaptiveDashboardScaffold(
         navigationSuiteType == NavigationSuiteType.ShortNavigationBarCompact ||
         navigationSuiteType == NavigationSuiteType.ShortNavigationBarMedium
 
+    val navigationContainer = MaterialTheme.colorScheme.surfaceContainer
     NavigationSuiteScaffold(
         modifier = if (isNavigationBar) Modifier.imePadding() else Modifier,
         navigationItems = {
@@ -226,8 +231,14 @@ internal fun AdaptiveDashboardScaffold(
             }
         },
         navigationSuiteType = navigationSuiteType,
+        navigationSuiteColors = NavigationSuiteDefaults.colors(
+            shortNavigationBarContainerColor = navigationContainer,
+            wideNavigationRailColors = WideNavigationRailDefaults.colors(containerColor = navigationContainer),
+            navigationBarContainerColor = navigationContainer,
+            navigationRailContainerColor = navigationContainer,
+        ),
         navigationItemVerticalArrangement = Arrangement.Center,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         when (selectedDestination) {
             DashboardDestination.CONTROLS -> ControlsPage(
@@ -277,6 +288,8 @@ internal fun AdaptiveDashboardScaffold(
 private fun DashboardPane(
     title: String,
     detail: Boolean = false,
+    containerColor: Color = if (detail) MaterialTheme.colorScheme.surfaceContainerLow
+        else MaterialTheme.colorScheme.surfaceContainerLowest,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     floatingAction: @Composable () -> Unit = {},
@@ -291,8 +304,10 @@ private fun DashboardPane(
     val titleContent: @Composable () -> Unit = {
         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+    val barColors = TopAppBarDefaults.topAppBarColors(containerColor = containerColor)
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection),
+        containerColor = containerColor,
         topBar = {
             if (smallBar) {
                 TopAppBar(
@@ -303,10 +318,16 @@ private fun DashboardPane(
                         }
                     },
                     actions = actions,
+                    colors = barColors,
                     scrollBehavior = scroll,
                 )
             } else {
-                MediumFlexibleTopAppBar(title = titleContent, actions = actions, scrollBehavior = scroll)
+                MediumFlexibleTopAppBar(
+                    title = titleContent,
+                    actions = actions,
+                    colors = barColors,
+                    scrollBehavior = scroll,
+                )
             }
         },
         floatingActionButton = floatingAction,
@@ -319,7 +340,7 @@ private fun DashboardPane(
 
 @Composable
 private fun DashboardPage(title: String, content: @Composable () -> Unit) {
-    DashboardPane(title) {
+    DashboardPane(title, containerColor = MaterialTheme.colorScheme.surface) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -497,6 +518,7 @@ private fun ControlModuleRow(
     SegmentedListItem(
         selected = selected,
         onClick = onClick,
+        colors = settingsSegmentedColors(),
         modifier = modifier
             .fillMaxWidth()
             .bringIntoViewOnFocus(),
@@ -717,6 +739,7 @@ private fun AppListPane(
                         }
                         SegmentedListItem(
                             selected = selectedApp == app.packageName,
+                            colors = settingsSegmentedColors(),
                             onClick = {
                                 if (searchFieldFocused) focusManager.clearFocus()
                                 keyboardController?.hide()
