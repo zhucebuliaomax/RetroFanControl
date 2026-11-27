@@ -108,7 +108,7 @@ internal fun <T : Any> DashboardListDetail(
                     modifier = Modifier.fillMaxSize()
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(top = DetailPaneMargin, end = DetailPaneMargin, bottom = DetailPaneMargin),
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.extraLargeIncreased,
                     color = detailColor,
                 ) {
                     val item = selected ?: lastDetail
