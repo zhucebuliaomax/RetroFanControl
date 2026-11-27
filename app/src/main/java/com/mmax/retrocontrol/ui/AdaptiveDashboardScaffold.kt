@@ -107,6 +107,7 @@ import com.mmax.retrocontrol.designsystem.bringIntoViewOnFocus
 import com.mmax.retrocontrol.designsystem.settingsSegmentedColors
 import com.mmax.retrocontrol.designsystem.settingsSegmentedShapes
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 
 internal enum class AppListFilter(@param:StringRes val label: Int) {
     ALL(R.string.filter_all),
@@ -340,12 +341,12 @@ private fun DashboardPane(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().focusGroup(),
         containerColor = pageColor,
         topBar = topBar,
         floatingActionButton = floatingAction,
     ) { insets ->
-        Box(Modifier.fillMaxSize().consumeWindowInsets(insets).focusGroup()) {
+        Box(Modifier.fillMaxSize().consumeWindowInsets(insets)) {
             CompositionLocalProvider(LocalSettingsItemContainerColor provides itemColor) {
                 FocusScrollMargin(topInset = insets.calculateTopPadding()) { content(insets) }
             }
@@ -581,13 +582,12 @@ private fun AppsPage(
     appProfileContent: @Composable (String) -> Unit,
 ) {
     var returnFocus by remember { mutableStateOf<String?>(null) }
-    val inputMode = LocalInputModeManager.current
     DashboardListDetail(
         directive = directive,
         detailColor = paneColors.detail,
         selected = selectedApp,
         onBack = {
-            if (inputMode.inputMode == InputMode.Keyboard) returnFocus = selectedApp
+            returnFocus = selectedApp
             onAppSelected(null)
         },
         list = {
@@ -635,16 +635,23 @@ private fun AppListPane(
         finishEditing()
     }
     val state = rememberLazyListState()
+    val resultsFocus = remember { FocusRequester() }
+    val returningRowFocus = remember { FocusRequester() }
+    val inputMode = LocalInputModeManager.current
     LaunchedEffect(state, search) {
         snapshotFlow { search.text.toString() to appFilter }.drop(1).collect { state.scrollToItem(0) }
     }
     LaunchedEffect(returnFocus, filteredApps) {
         if (returnFocus == null) return@LaunchedEffect
         val index = filteredApps.indexOfFirst { it.packageName == returnFocus }
-        if (index < 0) onFocusRestored()
-        else if (state.layoutInfo.visibleItemsInfo.none { it.key == returnFocus }) {
-            state.scrollToItem(index)
+        if (index >= 0) {
+            if (state.layoutInfo.visibleItemsInfo.none { it.key == returnFocus }) {
+                state.scrollToItem(index)
+                snapshotFlow { state.layoutInfo.visibleItemsInfo.any { it.key == returnFocus } }.first { it }
+            }
+            if (inputMode.inputMode == InputMode.Keyboard) returningRowFocus.requestFocus()
         }
+        onFocusRestored()
     }
     DashboardPane(
         pageColor = paneColors.list,
@@ -654,6 +661,7 @@ private fun AppListPane(
                 search = search,
                 filter = appFilter,
                 pageColor = paneColors.list,
+                resultsFocus = if (filteredApps.isEmpty()) FocusRequester.Default else resultsFocus,
                 onFocusChanged = { searchFieldFocused = it },
                 onSubmit = finishEditing,
                 onSelectFilter = {
@@ -665,7 +673,7 @@ private fun AppListPane(
         },
     ) { insets ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().focusRequester(resultsFocus),
             state = state,
             contentPadding = insets + PaddingValues(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
@@ -674,13 +682,9 @@ private fun AppListPane(
                 item { Text(stringResource(R.string.no_apps_found), Modifier.padding(16.dp)) }
             } else {
                 itemsIndexed(filteredApps, key = { _, app -> app.packageName }) { index, app ->
-                    val restoreRequester = remember { FocusRequester() }
-                    if (app.packageName == returnFocus) {
-                        LaunchedEffect(returnFocus) {
-                            restoreRequester.requestFocus()
-                            onFocusRestored()
-                        }
-                    }
+                    val restoreFocus = if (app.packageName == returnFocus) {
+                        Modifier.focusRequester(returningRowFocus)
+                    } else Modifier
                     SegmentedListItem(
                         selected = selectedApp == app.packageName,
                         colors = settingsSegmentedColors(),
@@ -691,7 +695,7 @@ private fun AppListPane(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .focusRequester(restoreRequester)
+                            .then(restoreFocus)
                             .bringIntoViewOnFocus(),
                         shapes = settingsSegmentedShapes(
                             index = index,
@@ -742,6 +746,7 @@ private fun AppSearchHeader(
     search: TextFieldState,
     filter: AppListFilter,
     pageColor: Color,
+    resultsFocus: FocusRequester,
     onFocusChanged: (Boolean) -> Unit,
     onSubmit: () -> Unit,
     onSelectFilter: (AppListFilter) -> Unit,
@@ -786,7 +791,8 @@ private fun AppSearchHeader(
                 FilterChip(
                     selected = selected,
                     onClick = { onSelectFilter(category) },
-                    modifier = Modifier.semantics { role = Role.RadioButton },
+                    modifier = Modifier.focusProperties { down = resultsFocus }
+                        .semantics { role = Role.RadioButton },
                     label = { Text(stringResource(category.label)) },
                     leadingIcon = if (selected) {
                         {

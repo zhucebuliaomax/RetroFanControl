@@ -45,6 +45,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -84,8 +86,20 @@ internal fun <T : Any> DashboardListDetail(
     // Keep drawing the departing page while the list expands back to full width.
     var lastDetail by remember { mutableStateOf(selected) }
     if (selected != null) SideEffect { lastDetail = selected }
+    // On return the list restores the selected row. Automatic pane focus would
+    // instead move to the first focusable item, such as the Apps search field.
+    val splitDirective = PaneScaffoldDirective(
+        maxHorizontalPartitions = directive.maxHorizontalPartitions,
+        horizontalPartitionSpacerSize = if (selected == null) 0.dp else DetailPaneMargin,
+        maxVerticalPartitions = directive.maxVerticalPartitions,
+        verticalPartitionSpacerSize = directive.verticalPartitionSpacerSize,
+        defaultPanePreferredWidth = directive.defaultPanePreferredWidth,
+        defaultPanePreferredHeight = directive.defaultPanePreferredHeight,
+        excludedBounds = directive.excludedBounds,
+        shouldAutoFocusCurrentDestination = selected != null && LocalInputModeManager.current.inputMode == InputMode.Keyboard,
+    )
     ListDetailPaneScaffold(
-        directive = directive.copy(horizontalPartitionSpacerSize = DetailPaneMargin),
+        directive = splitDirective,
         value = dashboardPaneValue(directive.maxHorizontalPartitions, showDetail = selected != null),
         listPane = { AnimatedPane(Modifier.preferredWidth(320.dp)) { showList() } },
         detailPane = {
