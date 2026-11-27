@@ -386,6 +386,7 @@ private fun ControlsPage(
     val inputMode = LocalInputModeManager.current
     DashboardListDetail(
         directive = directive,
+        pageColor = pageColor,
         selected = selectedControl,
         onBack = {
             if (inputMode.inputMode == InputMode.Keyboard) returnFocus = selectedControl
@@ -538,6 +539,7 @@ private fun AppsPage(
     val inputMode = LocalInputModeManager.current
     DashboardListDetail(
         directive = directive,
+        pageColor = pageColor,
         selected = selectedApp,
         onBack = {
             if (inputMode.inputMode == InputMode.Keyboard) returnFocus = selectedApp

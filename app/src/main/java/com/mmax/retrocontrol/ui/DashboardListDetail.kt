@@ -18,6 +18,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
@@ -38,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -58,6 +60,7 @@ internal fun dashboardPaneValue(maxPartitions: Int, showDetail: Boolean) =
 @Composable
 internal fun <T : Any> DashboardListDetail(
     directive: PaneScaffoldDirective,
+    pageColor: Color,
     selected: T?,
     onBack: () -> Unit,
     list: @Composable () -> Unit,
@@ -75,6 +78,7 @@ internal fun <T : Any> DashboardListDetail(
     var lastDetail by remember { mutableStateOf(selected) }
     if (selected != null) SideEffect { lastDetail = selected }
     ListDetailPaneScaffold(
+        modifier = Modifier.background(pageColor),
         directive = directive,
         value = dashboardPaneValue(directive.maxHorizontalPartitions, showDetail = selected != null),
         listPane = { AnimatedPane(Modifier.preferredWidth(320.dp)) { showList() } },
