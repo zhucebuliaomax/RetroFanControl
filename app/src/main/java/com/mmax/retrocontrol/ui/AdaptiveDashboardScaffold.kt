@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -102,6 +104,15 @@ private enum class AppListFilter {
     OTHER,
     ALL,
 }
+
+internal data class DashboardSurfaceColors(val rail: Color, val list: Color, val detail: Color)
+
+internal fun ColorScheme.dashboardSurfaceColors(showBothPanes: Boolean): DashboardSurfaceColors =
+    if (showBothPanes) {
+        DashboardSurfaceColors(rail = surfaceDim, list = surfaceContainer, detail = surfaceBright)
+    } else {
+        DashboardSurfaceColors(rail = surfaceContainer, list = surface, detail = surface)
+    }
 
 internal enum class DashboardDestination(
     @param:StringRes val label: Int,
@@ -175,7 +186,8 @@ internal fun AdaptiveDashboardScaffold(
         navigationSuiteType == NavigationSuiteType.ShortNavigationBarCompact ||
         navigationSuiteType == NavigationSuiteType.ShortNavigationBarMedium
 
-    val navigationContainer = MaterialTheme.colorScheme.surfaceContainer
+    val colors = MaterialTheme.colorScheme
+    val paneColors = colors.dashboardSurfaceColors(showBothPanes = directive.maxHorizontalPartitions > 1)
     NavigationSuiteScaffold(
         modifier = if (isNavigationBar) Modifier.imePadding() else Modifier,
         navigationItems = {
@@ -232,16 +244,17 @@ internal fun AdaptiveDashboardScaffold(
         },
         navigationSuiteType = navigationSuiteType,
         navigationSuiteColors = NavigationSuiteDefaults.colors(
-            shortNavigationBarContainerColor = navigationContainer,
-            wideNavigationRailColors = WideNavigationRailDefaults.colors(containerColor = navigationContainer),
-            navigationBarContainerColor = navigationContainer,
-            navigationRailContainerColor = navigationContainer,
+            shortNavigationBarContainerColor = colors.surfaceContainer,
+            wideNavigationRailColors = WideNavigationRailDefaults.colors(containerColor = paneColors.rail),
+            navigationBarContainerColor = colors.surfaceContainer,
+            navigationRailContainerColor = paneColors.rail,
         ),
         navigationItemVerticalArrangement = Arrangement.Center,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = paneColors.list,
     ) {
         when (selectedDestination) {
             DashboardDestination.CONTROLS -> ControlsPage(
+                paneColors = paneColors,
                 selectedControl = selectedControl,
                 onControlSelected = onControlSelected,
                 directive = directive,
@@ -259,6 +272,7 @@ internal fun AdaptiveDashboardScaffold(
             )
 
             DashboardDestination.APPS -> AppsPage(
+                paneColors = paneColors,
                 selectedApp = selectedApp,
                 onAppSelected = onAppSelected,
                 installedApps = installedApps,
@@ -288,8 +302,7 @@ internal fun AdaptiveDashboardScaffold(
 private fun DashboardPane(
     title: String,
     detail: Boolean = false,
-    containerColor: Color = if (detail) MaterialTheme.colorScheme.surfaceContainerLow
-        else MaterialTheme.colorScheme.surfaceContainerLowest,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     floatingAction: @Composable () -> Unit = {},
@@ -340,7 +353,7 @@ private fun DashboardPane(
 
 @Composable
 private fun DashboardPage(title: String, content: @Composable () -> Unit) {
-    DashboardPane(title, containerColor = MaterialTheme.colorScheme.surface) {
+    DashboardPane(title) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -378,6 +391,7 @@ private fun DashboardListDetail(
 
 @Composable
 private fun ControlsPage(
+    paneColors: DashboardSurfaceColors,
     selectedControl: ControlModule?,
     onControlSelected: (ControlModule?) -> Unit,
     directive: PaneScaffoldDirective,
@@ -405,7 +419,7 @@ private fun ControlsPage(
             onControlSelected(null)
         },
         list = {
-            ControlListPane(visibleControl, onControlSelected, controlFocusRequesters)
+            ControlListPane(visibleControl, onControlSelected, controlFocusRequesters, paneColors.list)
             LaunchedEffect(returnFocus) {
                 returnFocus?.let { controlFocusRequesters[it.ordinal].requestFocus() }
                 returnFocus = null
@@ -416,6 +430,7 @@ private fun ControlsPage(
             key(visibleControl) {
                 DashboardPane(
                     title = stringResource(visibleControl.label),
+                    containerColor = paneColors.detail,
                     detail = true,
                     onBack = back,
                     floatingAction = when (visibleControl) {
@@ -449,8 +464,9 @@ private fun ControlListPane(
     selectedControl: ControlModule?,
     onControlSelected: (ControlModule) -> Unit,
     focusRequesters: List<FocusRequester>,
+    containerColor: Color,
 ) {
-    DashboardPane(title = stringResource(R.string.control_title)) {
+    DashboardPane(title = stringResource(R.string.control_title), containerColor = containerColor) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -548,6 +564,7 @@ private fun ControlModuleRow(
 
 @Composable
 private fun AppsPage(
+    paneColors: DashboardSurfaceColors,
     selectedApp: String?,
     onAppSelected: (String?) -> Unit,
     installedApps: List<InstalledAppInfo>,
@@ -566,6 +583,7 @@ private fun AppsPage(
         list = {
             AppListPane(
                 selectedApp, installedApps, onAppSelected,
+                containerColor = paneColors.list,
                 returnFocus = returnFocus, onFocusRestored = { returnFocus = null },
                 listActive = selectedApp == null || directive.maxHorizontalPartitions > 1,
             )
@@ -575,6 +593,7 @@ private fun AppsPage(
             key(selectedApp) {
                 DashboardPane(
                     title = installedApps.firstOrNull { it.packageName == selectedApp }?.label ?: selectedApp,
+                    containerColor = paneColors.detail,
                     detail = true,
                     onBack = back,
                 ) {
@@ -584,7 +603,10 @@ private fun AppsPage(
                 }
             }
         } else if (directive.maxHorizontalPartitions > 1) {
-            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.fillMaxSize().background(paneColors.detail).padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(stringResource(R.string.apps_summary), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -596,6 +618,7 @@ private fun AppListPane(
     selectedApp: String?,
     installedApps: List<InstalledAppInfo>,
     onAppSelected: (String) -> Unit,
+    containerColor: Color,
     returnFocus: String?,
     onFocusRestored: () -> Unit,
     listActive: Boolean,
@@ -635,7 +658,7 @@ private fun AppListPane(
         searchExpanded = false
         query = ""
     }
-    DashboardPane(title = stringResource(R.string.nav_apps), actions = {
+    DashboardPane(title = stringResource(R.string.nav_apps), containerColor = containerColor, actions = {
         IconButton(
             onClick = {
                 searchExpanded = true
