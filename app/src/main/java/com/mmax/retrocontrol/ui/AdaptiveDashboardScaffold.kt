@@ -114,9 +114,9 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 
 internal enum class AppListFilter(@param:StringRes val label: Int) {
-    ALL(R.string.filter_all),
     GAME(R.string.filter_games),
     OTHER(R.string.nav_apps),
+    ALL(R.string.filter_all),
 }
 
 internal fun filterInstalledApps(
@@ -624,7 +624,7 @@ private fun AppListPane(
 ) {
     val search = rememberTextFieldState()
     val query = search.text.toString()
-    var appFilter by rememberSaveable { mutableStateOf(AppListFilter.ALL) }
+    var appFilter by rememberSaveable { mutableStateOf(AppListFilter.GAME) }
     var searchFieldFocused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
