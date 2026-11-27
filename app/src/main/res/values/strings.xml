@@ -17,7 +17,6 @@
     <string name="profile_notification">Notification</string>
     <string name="option_on">On</string>
     <string name="option_off">Off</string>
-    <string name="back_to_list">Back to list</string>
     <string name="app_default_preset">Default profile</string>
     <string name="game_profile">Game profile</string>
     <string name="non_game_profile">Other apps profile</string>
@@ -25,9 +24,8 @@
     <string name="app_profile_preset">Profile</string>
     <string name="search_apps">Search apps</string>
     <string name="no_apps_found">No apps found</string>
-    <string name="filter_apps">Filter apps</string>
+    <string name="clear_search">Clear search</string>
     <string name="filter_games">Games</string>
-    <string name="filter_other">Other</string>
     <string name="filter_all">All</string>
     <string name="no_options_available">No options available</string>
     <string name="select_preset">Select profile</string>

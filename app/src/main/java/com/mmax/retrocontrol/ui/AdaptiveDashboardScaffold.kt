@@ -10,44 +10,51 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.plus
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumFlexibleTopAppBar
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -61,14 +68,16 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
+import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,12 +88,16 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mmax.retrocontrol.R
@@ -93,11 +106,28 @@ import com.mmax.retrocontrol.designsystem.LocalSettingsItemContainerColor
 import com.mmax.retrocontrol.designsystem.bringIntoViewOnFocus
 import com.mmax.retrocontrol.designsystem.settingsSegmentedColors
 import com.mmax.retrocontrol.designsystem.settingsSegmentedShapes
+import kotlinx.coroutines.flow.drop
 
-private enum class AppListFilter {
-    GAME,
-    OTHER,
-    ALL,
+internal enum class AppListFilter(@param:StringRes val label: Int) {
+    ALL(R.string.filter_all),
+    GAME(R.string.filter_games),
+    OTHER(R.string.nav_apps),
+}
+
+internal fun filterInstalledApps(
+    apps: List<InstalledAppInfo>,
+    filter: AppListFilter,
+    query: String,
+): List<InstalledAppInfo> {
+    val term = query.trim()
+    if (term.isNotEmpty()) return apps.filter {
+        it.label.contains(term, ignoreCase = true) || it.packageName.contains(term, ignoreCase = true)
+    }
+    return when (filter) {
+        AppListFilter.ALL -> apps
+        AppListFilter.GAME -> apps.filter { it.isGame }
+        AppListFilter.OTHER -> apps.filterNot { it.isGame }
+    }
 }
 
 internal data class DashboardSurfaceColors(
@@ -303,49 +333,23 @@ internal fun AdaptiveDashboardScaffold(
 @Composable
 private fun DashboardPane(
     pageColor: Color,
+    modifier: Modifier = Modifier,
     itemColor: Color? = null,
+    topBar: @Composable () -> Unit = {},
     floatingAction: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         containerColor = pageColor,
+        topBar = topBar,
         floatingActionButton = floatingAction,
     ) { insets ->
         Box(Modifier.fillMaxSize().consumeWindowInsets(insets).focusGroup()) {
             CompositionLocalProvider(LocalSettingsItemContainerColor provides itemColor) {
-                FocusScrollMargin { content(insets) }
+                FocusScrollMargin(topInset = insets.calculateTopPadding()) { content(insets) }
             }
         }
-    }
-}
-
-@Composable
-private fun DashboardHeading(
-    title: String,
-    onBack: (() -> Unit)? = null,
-    actions: @Composable RowScope.() -> Unit = {},
-) {
-    val titleContent: @Composable () -> Unit = {
-        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-    val colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
-    // The scroll container includes the top system inset before the heading.
-    val insets = WindowInsets(0, 0, 0, 0)
-    if (onBack != null || LocalConfiguration.current.screenHeightDp < 600) {
-        TopAppBar(
-            title = titleContent,
-            navigationIcon = {
-                if (onBack != null) IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back_to_list))
-                }
-            },
-            actions = actions,
-            colors = colors,
-            windowInsets = insets,
-        )
-    } else {
-        MediumFlexibleTopAppBar(title = titleContent, actions = actions, colors = colors, windowInsets = insets)
     }
 }
 
@@ -353,18 +357,53 @@ private fun DashboardHeading(
 private fun DashboardPage(
     title: String,
     pageColor: Color,
-    itemColor: Color? = null,
+    itemColor: Color,
     contentModifier: Modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-    onBack: (() -> Unit)? = null,
-    floatingAction: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
-    DashboardPane(pageColor, itemColor, floatingAction) { insets ->
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    DashboardPane(
+        pageColor = pageColor,
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        itemColor = itemColor,
+        topBar = {
+            // Keep the status-bar inset transparent while the title itself stays legible.
+            LargeFlexibleTopAppBar(
+                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.windowInsetsPadding(TopAppBarDefaults.windowInsets),
+                windowInsets = WindowInsets(0, 0, 0, 0),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = pageColor,
+                    scrolledContainerColor = pageColor,
+                ),
+                scrollBehavior = scroll,
+            )
+        },
+    ) { insets ->
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(insets),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            DashboardHeading(title, onBack)
+            Column(contentModifier) { content() }
+        }
+    }
+}
+
+@Composable
+private fun DashboardDetailPage(
+    title: String,
+    pageColor: Color,
+    contentModifier: Modifier,
+    floatingAction: @Composable () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    DashboardPane(pageColor = pageColor, floatingAction = floatingAction) { insets ->
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(insets)) {
+            TopAppBar(
+                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                windowInsets = WindowInsets(0, 0, 0, 0),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+            )
             Column(contentModifier) { content() }
         }
     }
@@ -405,12 +444,11 @@ private fun ControlsPage(
                 returnFocus = null
             }
         },
-    ) { control, back ->
-        DashboardPage(
+    ) { control ->
+        DashboardDetailPage(
             title = stringResource(control.label),
             contentModifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
             pageColor = paneColors.detail,
-            onBack = back,
             floatingAction = when (control) {
                 ControlModule.FAN -> fanAction
                 ControlModule.JOYSTICK -> joystickAction
@@ -559,12 +597,11 @@ private fun AppsPage(
                 returnFocus = returnFocus, onFocusRestored = { returnFocus = null },
             )
         },
-    ) { app, back ->
-        DashboardPage(
+    ) { app ->
+        DashboardDetailPage(
             title = installedApps.firstOrNull { it.packageName == app }?.label ?: app,
             contentModifier = Modifier.fillMaxWidth().padding(16.dp),
             pageColor = paneColors.detail,
-            onBack = back,
         ) {
             appProfileContent(app)
         }
@@ -580,139 +617,59 @@ private fun AppListPane(
     returnFocus: String?,
     onFocusRestored: () -> Unit,
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
-    var searchExpanded by rememberSaveable { mutableStateOf(false) }
-    var appFilter by rememberSaveable { mutableStateOf(AppListFilter.GAME) }
-    var filterMenuExpanded by remember { mutableStateOf(false) }
+    val search = rememberTextFieldState()
+    val query = search.text.toString()
+    var appFilter by rememberSaveable { mutableStateOf(AppListFilter.ALL) }
     var searchFieldFocused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val searchFocusRequester = remember { FocusRequester() }
-    var focusSearch by remember { mutableStateOf(false) }
-    val filteredApps = remember(installedApps, query, appFilter) {
-        val normalized = query.trim()
-        installedApps.filter { app ->
-            val matchesCategory = when (appFilter) {
-                AppListFilter.GAME -> app.isGame
-                AppListFilter.OTHER -> !app.isGame
-                AppListFilter.ALL -> true
-            }
-            val matchesQuery = normalized.isEmpty() ||
-                app.label.contains(normalized, ignoreCase = true) ||
-                app.packageName.contains(normalized, ignoreCase = true)
-            matchesQuery && (normalized.isNotEmpty() || matchesCategory)
-        }
-    }
-    BackHandler(enabled = searchFieldFocused || (selectedApp == null && searchExpanded)) {
+    val finishEditing = {
         keyboardController?.hide()
-        focusManager.clearFocus()
-        searchExpanded = false
-        query = ""
+        if (searchFieldFocused) focusManager.clearFocus()
+    }
+    val filteredApps = remember(installedApps, query, appFilter) {
+        filterInstalledApps(installedApps, appFilter, query)
+    }
+    BackHandler(enabled = selectedApp == null && query.isNotEmpty()) {
+        search.clearText()
+        finishEditing()
     }
     val state = rememberLazyListState()
+    LaunchedEffect(state, search) {
+        snapshotFlow { search.text.toString() to appFilter }.drop(1).collect { state.scrollToItem(0) }
+    }
     LaunchedEffect(returnFocus, filteredApps) {
         if (returnFocus == null) return@LaunchedEffect
         val index = filteredApps.indexOfFirst { it.packageName == returnFocus }
         if (index < 0) onFocusRestored()
         else if (state.layoutInfo.visibleItemsInfo.none { it.key == returnFocus }) {
-            state.scrollToItem(index + 1) // The page heading is the first item.
+            state.scrollToItem(index)
         }
     }
-    DashboardPane(paneColors.list, itemColor = paneColors.listItem) { insets ->
+    DashboardPane(
+        pageColor = paneColors.list,
+        itemColor = paneColors.listItem,
+        topBar = {
+            AppSearchHeader(
+                search = search,
+                filter = appFilter,
+                pageColor = paneColors.list,
+                onFocusChanged = { searchFieldFocused = it },
+                onSubmit = finishEditing,
+                onSelectFilter = {
+                    appFilter = it
+                    search.clearText()
+                    finishEditing()
+                },
+            )
+        },
+    ) { insets ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = state,
             contentPadding = insets + PaddingValues(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
-            item {
-                DashboardHeading(title = stringResource(R.string.nav_apps)) {
-                    IconButton(
-                        onClick = {
-                            searchExpanded = true
-                            focusSearch = true
-                        },
-                        shapes = IconButtonDefaults.shapes(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = stringResource(R.string.search_apps),
-                        )
-                    }
-                    Box {
-                        IconButton(
-                            onClick = { filterMenuExpanded = true },
-                            shapes = IconButtonDefaults.shapes(),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_filter_alt),
-                                contentDescription = stringResource(R.string.filter_apps),
-                                tint = if (appFilter == AppListFilter.ALL) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = filterMenuExpanded,
-                            onDismissRequest = { filterMenuExpanded = false },
-                        ) {
-                            val filters = listOf(
-                                AppListFilter.GAME to R.string.filter_games,
-                                AppListFilter.OTHER to R.string.filter_other,
-                                AppListFilter.ALL to R.string.filter_all,
-                            )
-                            filters.forEach { (filter, label) ->
-                                val selected = appFilter == filter
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(label)) },
-                                    onClick = {
-                                        appFilter = filter
-                                        filterMenuExpanded = false
-                                    },
-                                    leadingIcon = if (selected) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-                if (searchExpanded) {
-                    LaunchedEffect(focusSearch) {
-                        if (focusSearch) {
-                            searchFocusRequester.requestFocus()
-                            focusSearch = false
-                        }
-                    }
-                    Spacer(Modifier.size(8.dp))
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .focusRequester(searchFocusRequester)
-                            .onFocusChanged { searchFieldFocused = it.isFocused },
-                        singleLine = true,
-                        leadingIcon = {
-                            Icon(Icons.Default.Search, contentDescription = null)
-                        },
-                        placeholder = { Text(stringResource(R.string.search_apps)) },
-                        shape = MaterialTheme.shapes.extraLarge,
-                    )
-                }
-                Spacer(Modifier.size(6.dp))
-            }
             if (filteredApps.isEmpty()) {
                 item { Text(stringResource(R.string.no_apps_found), Modifier.padding(16.dp)) }
             } else {
@@ -728,8 +685,7 @@ private fun AppListPane(
                         selected = selectedApp == app.packageName,
                         colors = settingsSegmentedColors(),
                         onClick = {
-                            if (searchFieldFocused) focusManager.clearFocus()
-                            keyboardController?.hide()
+                            finishEditing()
                             onAppSelected(app.packageName)
                         },
                         modifier = Modifier
@@ -776,6 +732,71 @@ private fun AppListPane(
                         },
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppSearchHeader(
+    search: TextFieldState,
+    filter: AppListFilter,
+    pageColor: Color,
+    onFocusChanged: (Boolean) -> Unit,
+    onSubmit: () -> Unit,
+    onSelectFilter: (AppListFilter) -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth()
+            .windowInsetsPadding(TopAppBarDefaults.windowInsets)
+            .background(pageColor)
+            .pointerInput(Unit) {} // Block taps on list rows scrolled behind the header.
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        // Results are already displayed inline in the pane.
+        val searchColor = SearchBarDefaults.colors().containerColor
+        SearchBarDefaults.InputField(
+            textFieldState = search,
+            searchBarState = rememberSearchBarState(),
+            onSearch = { onSubmit() },
+            keyboardOptions = KeyboardOptions(showKeyboardOnFocus = false),
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()
+                .onFocusChanged { onFocusChanged(it.isFocused) },
+            colors = SearchBarDefaults.inputFieldColors(
+                focusedContainerColor = searchColor,
+                unfocusedContainerColor = searchColor,
+            ),
+            placeholder = { Text(stringResource(R.string.search_apps)) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = if (search.text.isNotEmpty()) {
+                {
+                    IconButton(onClick = { search.clearText() }) {
+                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.clear_search))
+                    }
+                }
+            } else null,
+        )
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (category in AppListFilter.entries) {
+                val selected = filter == category
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectFilter(category) },
+                    modifier = Modifier.semantics { role = Role.RadioButton },
+                    label = { Text(stringResource(category.label)) },
+                    leadingIcon = if (selected) {
+                        {
+                            Icon(
+                                Icons.Default.Check, contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                            )
+                        }
+                    } else null,
+                )
             }
         }
     }

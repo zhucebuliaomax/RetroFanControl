@@ -71,17 +71,19 @@ import kotlin.math.abs
 @Composable
 fun FocusScrollMargin(
     margin: Dp = SettingsTokens.focusScrollMargin,
+    topInset: Dp = 0.dp,
     content: @Composable () -> Unit,
 ) {
     val marginPx = with(LocalDensity.current) { margin.toPx() }
-    val bringIntoViewSpec = remember(marginPx) {
+    val topInsetPx = with(LocalDensity.current) { topInset.toPx() }
+    val bringIntoViewSpec = remember(marginPx, topInsetPx) {
         object : BringIntoViewSpec {
             override fun calculateScrollDistance(
                 offset: Float,
                 size: Float,
                 containerSize: Float,
             ): Float {
-                val safeStart = marginPx
+                val safeStart = topInsetPx + marginPx
                 val safeEnd = containerSize - marginPx
                 val trailingEdge = offset + size
                 return when {

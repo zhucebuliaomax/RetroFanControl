@@ -17,7 +17,6 @@
     <string name="profile_notification">通知</string>
     <string name="option_on">开</string>
     <string name="option_off">关</string>
-    <string name="back_to_list">返回列表</string>
     <string name="app_default_preset">默认配置</string>
     <string name="game_profile">游戏配置</string>
     <string name="non_game_profile">其他应用配置</string>
@@ -25,9 +24,8 @@
     <string name="app_profile_preset">配置</string>
     <string name="search_apps">搜索应用</string>
     <string name="no_apps_found">未找到应用</string>
-    <string name="filter_apps">筛选应用</string>
+    <string name="clear_search">清除搜索</string>
     <string name="filter_games">游戏</string>
-    <string name="filter_other">其他</string>
     <string name="filter_all">全部</string>
     <string name="no_options_available">暂无可用选项</string>
     <string name="select_preset">选择配置</string>

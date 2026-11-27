@@ -16,7 +16,6 @@
     <string name="profile_notification">通知</string>
     <string name="option_on">オン</string>
     <string name="option_off">オフ</string>
-    <string name="back_to_list">一覧に戻る</string>
 
     <string name="control_preset">プロファイル</string>
 
@@ -34,9 +33,8 @@
     <string name="radio_selection_hint">ラジオボタンで選択するか、項目をタップして編集します。</string>
     <string name="search_apps">アプリを検索</string>
     <string name="no_apps_found">アプリが見つかりません</string>
-    <string name="filter_apps">アプリを絞り込む</string>
+    <string name="clear_search">検索をクリア</string>
     <string name="filter_games">ゲーム</string>
-    <string name="filter_other">その他</string>
     <string name="filter_all">すべて</string>
     <string name="no_options_available">利用できる項目がありません</string>
     <string name="select_preset">プロファイルを選択</string>

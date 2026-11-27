@@ -71,7 +71,7 @@ internal fun <T : Any> DashboardListDetail(
     selected: T?,
     onBack: () -> Unit,
     list: @Composable () -> Unit,
-    detail: @Composable (T, onBack: () -> Unit) -> Unit,
+    detail: @Composable (T) -> Unit,
 ) {
     val listState = rememberSaveableStateHolder()
     val showList: @Composable () -> Unit = { listState.SaveableStateProvider("list", list) }
@@ -103,7 +103,7 @@ internal fun <T : Any> DashboardListDetail(
                             targetState = item,
                             transitionSpec = { detailEntrance(6) togetherWith fadeOut(tween(150)) },
                             label = "Switch detail",
-                        ) { displayed -> detail(displayed, onBack) }
+                        ) { displayed -> detail(displayed) }
                     }
                 }
             }
@@ -116,7 +116,7 @@ private fun <T : Any> CompactListDetail(
     selected: T?,
     onBack: () -> Unit,
     list: @Composable () -> Unit,
-    detail: @Composable (T, onBack: () -> Unit) -> Unit,
+    detail: @Composable (T) -> Unit,
 ) {
     val state = remember { SeekableTransitionState(selected) }
     val transition = rememberTransition(state, label = "List and detail")
@@ -152,6 +152,6 @@ private fun <T : Any> CompactListDetail(
             }
         },
     ) { displayed ->
-        if (displayed == null) list() else detail(displayed, onBack)
+        if (displayed == null) list() else detail(displayed)
     }
 }
