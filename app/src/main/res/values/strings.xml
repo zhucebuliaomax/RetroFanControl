@@ -9,7 +9,6 @@
     <string name="nav_permissions">Permissions</string>
     <string name="control_title">Controls</string>
     <string name="controls_summary">Create custom controls and combine them freely in profiles.</string>
-    <string name="apps_summary">Select an app to configure its controls.</string>
     <string name="control_preset">Profile</string>
     <string name="control_fan">Fan curve</string>
     <string name="control_joystick">Joystick</string>

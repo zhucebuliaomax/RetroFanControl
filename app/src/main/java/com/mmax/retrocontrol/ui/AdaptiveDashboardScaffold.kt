@@ -10,7 +10,6 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,14 +53,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.WideNavigationRailDefaults
 import androidx.compose.material3.WideNavigationRailItemDefaults
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
-import androidx.compose.material3.adaptive.layout.AnimatedPane
-import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
-import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldDefaults
-import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
 import androidx.compose.material3.adaptive.layout.PaneScaffoldDirective
-import androidx.compose.material3.adaptive.layout.ThreePaneScaffoldDestinationItem
 import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
-import androidx.compose.material3.adaptive.layout.calculateThreePaneScaffoldValue
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
@@ -71,7 +64,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -382,30 +374,6 @@ private fun DashboardPage(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun DashboardListDetail(
-    directive: PaneScaffoldDirective,
-    hasSelection: Boolean,
-    onBack: () -> Unit,
-    list: @Composable () -> Unit,
-    detail: @Composable (onBack: (() -> Unit)?) -> Unit,
-) {
-    val singlePane = directive.maxHorizontalPartitions == 1
-    val role = if (hasSelection) ListDetailPaneScaffoldRole.Detail else ListDetailPaneScaffoldRole.List
-    val value = calculateThreePaneScaffoldValue(
-        maxHorizontalPartitions = directive.maxHorizontalPartitions.coerceAtMost(2),
-        adaptStrategies = ListDetailPaneScaffoldDefaults.adaptStrategies(),
-        currentDestination = ThreePaneScaffoldDestinationItem<Nothing>(role),
-    )
-    BackHandler(enabled = singlePane && hasSelection, onBack = onBack)
-    ListDetailPaneScaffold(
-        directive = directive,
-        value = value,
-        listPane = { AnimatedPane(Modifier.preferredWidth(320.dp)) { list() } },
-        detailPane = { AnimatedPane { detail(if (singlePane) onBack else null) } },
-    )
-}
-
-@Composable
 private fun ControlsPage(
     paneColors: DashboardSurfaceColors,
     selectedControl: ControlModule?,
@@ -423,52 +391,46 @@ private fun ControlsPage(
     performanceContent: @Composable () -> Unit,
     performanceAction: @Composable () -> Unit,
 ) {
-    val wide = directive.maxHorizontalPartitions > 1
-    val visibleControl = selectedControl ?: ControlModule.PRESET.takeIf { wide }
     var returnFocus by remember { mutableStateOf<ControlModule?>(null) }
     val inputMode = LocalInputModeManager.current
     DashboardListDetail(
         directive = directive,
-        hasSelection = selectedControl != null,
+        selected = selectedControl,
         onBack = {
             if (inputMode.inputMode == InputMode.Keyboard) returnFocus = selectedControl
             onControlSelected(null)
         },
         list = {
-            ControlListPane(visibleControl, onControlSelected, controlFocusRequesters, paneColors)
+            ControlListPane(selectedControl, onControlSelected, controlFocusRequesters, paneColors)
             LaunchedEffect(returnFocus) {
                 returnFocus?.let { controlFocusRequesters[it.ordinal].requestFocus() }
                 returnFocus = null
             }
         },
-    ) { back ->
-        if (visibleControl != null) {
-            key(visibleControl) {
-                DashboardPane(
-                    title = stringResource(visibleControl.label),
-                    containerColor = paneColors.detail,
-                    detail = true,
-                    onBack = back,
-                    floatingAction = when (visibleControl) {
-                        ControlModule.FAN -> fanAction
-                        ControlModule.JOYSTICK -> joystickAction
-                        ControlModule.BUTTON_LAYOUT -> buttonLayoutAction
-                        ControlModule.PRESET -> presetAction
-                        ControlModule.CORE -> performanceAction
-                    },
-                ) {
-                    Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-                    ) {
-                        when (visibleControl) {
-                            ControlModule.FAN -> fanContent()
-                            ControlModule.JOYSTICK -> joystickContent()
-                            ControlModule.BUTTON_LAYOUT -> buttonLayoutContent()
-                            ControlModule.PRESET -> presetContent()
-                            ControlModule.CORE -> performanceContent()
-                        }
-                    }
+    ) { control, back ->
+        DashboardPane(
+            title = stringResource(control.label),
+            containerColor = paneColors.detail,
+            detail = true,
+            onBack = back,
+            floatingAction = when (control) {
+                ControlModule.FAN -> fanAction
+                ControlModule.JOYSTICK -> joystickAction
+                ControlModule.BUTTON_LAYOUT -> buttonLayoutAction
+                ControlModule.PRESET -> presetAction
+                ControlModule.CORE -> performanceAction
+            },
+        ) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            ) {
+                when (control) {
+                    ControlModule.FAN -> fanContent()
+                    ControlModule.JOYSTICK -> joystickContent()
+                    ControlModule.BUTTON_LAYOUT -> buttonLayoutContent()
+                    ControlModule.PRESET -> presetContent()
+                    ControlModule.CORE -> performanceContent()
                 }
             }
         }
@@ -594,7 +556,7 @@ private fun AppsPage(
     val inputMode = LocalInputModeManager.current
     DashboardListDetail(
         directive = directive,
-        hasSelection = selectedApp != null,
+        selected = selectedApp,
         onBack = {
             if (inputMode.inputMode == InputMode.Keyboard) returnFocus = selectedApp
             onAppSelected(null)
@@ -604,29 +566,17 @@ private fun AppsPage(
                 selectedApp, installedApps, onAppSelected,
                 paneColors = paneColors,
                 returnFocus = returnFocus, onFocusRestored = { returnFocus = null },
-                listActive = selectedApp == null || directive.maxHorizontalPartitions > 1,
             )
         },
-    ) { back ->
-        if (selectedApp != null) {
-            key(selectedApp) {
-                DashboardPane(
-                    title = installedApps.firstOrNull { it.packageName == selectedApp }?.label ?: selectedApp,
-                    containerColor = paneColors.detail,
-                    detail = true,
-                    onBack = back,
-                ) {
-                    Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                    ) { appProfileContent(selectedApp) }
-                }
-            }
-        } else if (directive.maxHorizontalPartitions > 1) {
-            Box(
-                Modifier.fillMaxSize().background(paneColors.detail).padding(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(stringResource(R.string.apps_summary), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    ) { app, back ->
+        DashboardPane(
+            title = installedApps.firstOrNull { it.packageName == app }?.label ?: app,
+            containerColor = paneColors.detail,
+            detail = true,
+            onBack = back,
+        ) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                appProfileContent(app)
             }
         }
     }
@@ -640,7 +590,6 @@ private fun AppListPane(
     paneColors: DashboardSurfaceColors,
     returnFocus: String?,
     onFocusRestored: () -> Unit,
-    listActive: Boolean,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
@@ -671,7 +620,7 @@ private fun AppListPane(
             focusSearch = false
         }
     }
-    BackHandler(enabled = listActive && (searchFieldFocused || searchExpanded)) {
+    BackHandler(enabled = searchFieldFocused || (selectedApp == null && searchExpanded)) {
         keyboardController?.hide()
         focusManager.clearFocus()
         searchExpanded = false

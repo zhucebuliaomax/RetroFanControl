@@ -9,7 +9,6 @@
     <string name="nav_permissions">権限</string>
     <string name="control_title">コントロール</string>
     <string name="controls_summary">カスタムコントロールを追加し、プロファイルで自由に組み合わせられます。</string>
-    <string name="apps_summary">アプリを選択してコントロールを設定します。</string>
     <string name="control_fan">ファンカーブ</string>
     <string name="control_joystick">ジョイスティック</string>
     <string name="control_button_layout">ボタンレイアウト</string>
