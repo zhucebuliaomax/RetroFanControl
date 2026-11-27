@@ -20,12 +20,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.plus
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -81,6 +84,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -219,7 +223,11 @@ internal fun AdaptiveDashboardScaffold(
 
     val paneColors = MaterialTheme.colorScheme.dashboardSurfaceColors(hasRail = !isNavigationBar)
     NavigationSuiteScaffold(
-        modifier = if (isNavigationBar) Modifier.imePadding() else Modifier,
+        modifier = Modifier
+            .background(paneColors.list)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+            .clipToBounds()
+            .then(if (isNavigationBar) Modifier.imePadding() else Modifier),
         navigationItems = {
             DashboardDestination.entries.forEachIndexed { index, destination ->
                 val selected = destination == selectedDestination
@@ -368,11 +376,8 @@ private fun DashboardPage(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         itemColor = itemColor,
         topBar = {
-            // Keep the status-bar inset transparent while the title itself stays legible.
             LargeFlexibleTopAppBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                modifier = Modifier.windowInsetsPadding(TopAppBarDefaults.windowInsets),
-                windowInsets = WindowInsets(0, 0, 0, 0),
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = pageColor,
                     scrolledContainerColor = pageColor,
