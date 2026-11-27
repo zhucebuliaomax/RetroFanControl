@@ -53,7 +53,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.WideNavigationRailDefaults
-import androidx.compose.material3.WideNavigationRailItemDefaults
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.layout.PaneScaffoldDirective
 import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
@@ -63,6 +62,7 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -89,6 +89,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mmax.retrocontrol.R
 import com.mmax.retrocontrol.designsystem.FocusScrollMargin
+import com.mmax.retrocontrol.designsystem.LocalSettingsItemContainerColor
 import com.mmax.retrocontrol.designsystem.bringIntoViewOnFocus
 import com.mmax.retrocontrol.designsystem.settingsSegmentedColors
 import com.mmax.retrocontrol.designsystem.settingsSegmentedShapes
@@ -99,10 +100,19 @@ private enum class AppListFilter {
     ALL,
 }
 
-internal data class DashboardSurfaceColors(val navigation: Color, val page: Color)
+internal data class DashboardSurfaceColors(
+    val navigation: Color,
+    val list: Color,
+    val listItem: Color,
+    val detail: Color,
+)
 
-internal fun ColorScheme.dashboardSurfaceColors() =
-    DashboardSurfaceColors(navigation = surfaceContainer, page = surfaceBright)
+internal fun ColorScheme.dashboardSurfaceColors(hasRail: Boolean) = DashboardSurfaceColors(
+    navigation = surfaceContainer,
+    list = if (hasRail) surfaceContainer else surfaceBright,
+    listItem = if (hasRail) surfaceBright else surfaceContainer,
+    detail = surfaceBright,
+)
 
 internal enum class DashboardDestination(
     @param:StringRes val label: Int,
@@ -176,20 +186,7 @@ internal fun AdaptiveDashboardScaffold(
         navigationSuiteType == NavigationSuiteType.ShortNavigationBarCompact ||
         navigationSuiteType == NavigationSuiteType.ShortNavigationBarMedium
 
-    val colors = MaterialTheme.colorScheme
-    val showBothPanes = directive.maxHorizontalPartitions > 1
-    val paneColors = colors.dashboardSurfaceColors()
-    val singlePageModifier = if (showBothPanes) {
-        Modifier.dashboardPaneMargins().clip(MaterialTheme.shapes.large)
-    } else Modifier
-    val navigationItemColors = if (showBothPanes && !isNavigationBar) {
-        WideNavigationRailItemDefaults.colors(
-            selectedIndicatorColor = colors.secondary,
-            selectedIconColor = colors.onSecondary,
-            selectedTextColorStartIconPosition = colors.onSecondary,
-            selectedTextColorTopIconPosition = colors.onSurface,
-        )
-    } else null
+    val paneColors = MaterialTheme.colorScheme.dashboardSurfaceColors(hasRail = !isNavigationBar)
     NavigationSuiteScaffold(
         modifier = if (isNavigationBar) Modifier.imePadding() else Modifier,
         navigationItems = {
@@ -197,7 +194,6 @@ internal fun AdaptiveDashboardScaffold(
                 val selected = destination == selectedDestination
                 NavigationSuiteItem(
                     selected = selected,
-                    colors = navigationItemColors,
                     onClick = { onDestinationSelected(destination) },
                     icon = {
                         Icon(
@@ -248,16 +244,16 @@ internal fun AdaptiveDashboardScaffold(
         navigationSuiteType = navigationSuiteType,
         navigationSuiteColors = NavigationSuiteDefaults.colors(
             shortNavigationBarContainerColor = paneColors.navigation,
-            wideNavigationRailColors = WideNavigationRailDefaults.colors(containerColor = Color.Transparent),
+            wideNavigationRailColors = WideNavigationRailDefaults.colors(containerColor = paneColors.navigation),
             navigationBarContainerColor = paneColors.navigation,
-            navigationRailContainerColor = Color.Transparent,
+            navigationRailContainerColor = paneColors.navigation,
         ),
         navigationItemVerticalArrangement = Arrangement.Center,
         containerColor = paneColors.navigation,
     ) {
         when (selectedDestination) {
             DashboardDestination.CONTROLS -> ControlsPage(
-                pageColor = paneColors.page,
+                paneColors = paneColors,
                 selectedControl = selectedControl,
                 onControlSelected = onControlSelected,
                 directive = directive,
@@ -275,7 +271,7 @@ internal fun AdaptiveDashboardScaffold(
             )
 
             DashboardDestination.APPS -> AppsPage(
-                pageColor = paneColors.page,
+                paneColors = paneColors,
                 selectedApp = selectedApp,
                 onAppSelected = onAppSelected,
                 installedApps = installedApps,
@@ -285,16 +281,16 @@ internal fun AdaptiveDashboardScaffold(
 
             DashboardDestination.SETTINGS -> DashboardPage(
                 title = stringResource(R.string.nav_access),
-                pageColor = paneColors.page,
-                modifier = singlePageModifier,
+                pageColor = paneColors.list,
+                itemColor = paneColors.listItem,
             ) {
                 settingsContent()
             }
 
             DashboardDestination.PERMISSIONS -> DashboardPage(
                 title = stringResource(R.string.nav_permissions),
-                pageColor = paneColors.page,
-                modifier = singlePageModifier,
+                pageColor = paneColors.list,
+                itemColor = paneColors.listItem,
             ) {
                 permissionsContent()
                 Spacer(Modifier.size(32.dp))
@@ -307,17 +303,19 @@ internal fun AdaptiveDashboardScaffold(
 @Composable
 private fun DashboardPane(
     pageColor: Color,
-    modifier: Modifier = Modifier,
+    itemColor: Color? = null,
     floatingAction: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         containerColor = pageColor,
         floatingActionButton = floatingAction,
     ) { insets ->
         Box(Modifier.fillMaxSize().consumeWindowInsets(insets).focusGroup()) {
-            FocusScrollMargin { content(insets) }
+            CompositionLocalProvider(LocalSettingsItemContainerColor provides itemColor) {
+                FocusScrollMargin { content(insets) }
+            }
         }
     }
 }
@@ -355,13 +353,13 @@ private fun DashboardHeading(
 private fun DashboardPage(
     title: String,
     pageColor: Color,
-    modifier: Modifier = Modifier,
+    itemColor: Color? = null,
     contentModifier: Modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
     onBack: (() -> Unit)? = null,
     floatingAction: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
-    DashboardPane(pageColor, modifier, floatingAction) { insets ->
+    DashboardPane(pageColor, itemColor, floatingAction) { insets ->
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(insets),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -374,7 +372,7 @@ private fun DashboardPage(
 
 @Composable
 private fun ControlsPage(
-    pageColor: Color,
+    paneColors: DashboardSurfaceColors,
     selectedControl: ControlModule?,
     onControlSelected: (ControlModule?) -> Unit,
     directive: PaneScaffoldDirective,
@@ -394,14 +392,14 @@ private fun ControlsPage(
     val inputMode = LocalInputModeManager.current
     DashboardListDetail(
         directive = directive,
-        pageColor = pageColor,
+        detailColor = paneColors.detail,
         selected = selectedControl,
         onBack = {
             if (inputMode.inputMode == InputMode.Keyboard) returnFocus = selectedControl
             onControlSelected(null)
         },
         list = {
-            ControlListPane(selectedControl, onControlSelected, controlFocusRequesters, pageColor)
+            ControlListPane(selectedControl, onControlSelected, controlFocusRequesters, paneColors)
             LaunchedEffect(returnFocus) {
                 returnFocus?.let { controlFocusRequesters[it.ordinal].requestFocus() }
                 returnFocus = null
@@ -411,7 +409,7 @@ private fun ControlsPage(
         DashboardPage(
             title = stringResource(control.label),
             contentModifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-            pageColor = pageColor,
+            pageColor = paneColors.detail,
             onBack = back,
             floatingAction = when (control) {
                 ControlModule.FAN -> fanAction
@@ -437,11 +435,12 @@ private fun ControlListPane(
     selectedControl: ControlModule?,
     onControlSelected: (ControlModule) -> Unit,
     focusRequesters: List<FocusRequester>,
-    pageColor: Color,
+    paneColors: DashboardSurfaceColors,
 ) {
     DashboardPage(
         title = stringResource(R.string.control_title),
-        pageColor = pageColor,
+        pageColor = paneColors.list,
+        itemColor = paneColors.listItem,
         contentModifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         ControlModuleRow(
@@ -536,7 +535,7 @@ private fun ControlModuleRow(
 
 @Composable
 private fun AppsPage(
-    pageColor: Color,
+    paneColors: DashboardSurfaceColors,
     selectedApp: String?,
     onAppSelected: (String?) -> Unit,
     installedApps: List<InstalledAppInfo>,
@@ -547,7 +546,7 @@ private fun AppsPage(
     val inputMode = LocalInputModeManager.current
     DashboardListDetail(
         directive = directive,
-        pageColor = pageColor,
+        detailColor = paneColors.detail,
         selected = selectedApp,
         onBack = {
             if (inputMode.inputMode == InputMode.Keyboard) returnFocus = selectedApp
@@ -556,7 +555,7 @@ private fun AppsPage(
         list = {
             AppListPane(
                 selectedApp, installedApps, onAppSelected,
-                pageColor = pageColor,
+                paneColors = paneColors,
                 returnFocus = returnFocus, onFocusRestored = { returnFocus = null },
             )
         },
@@ -564,7 +563,7 @@ private fun AppsPage(
         DashboardPage(
             title = installedApps.firstOrNull { it.packageName == app }?.label ?: app,
             contentModifier = Modifier.fillMaxWidth().padding(16.dp),
-            pageColor = pageColor,
+            pageColor = paneColors.detail,
             onBack = back,
         ) {
             appProfileContent(app)
@@ -577,7 +576,7 @@ private fun AppListPane(
     selectedApp: String?,
     installedApps: List<InstalledAppInfo>,
     onAppSelected: (String) -> Unit,
-    pageColor: Color,
+    paneColors: DashboardSurfaceColors,
     returnFocus: String?,
     onFocusRestored: () -> Unit,
 ) {
@@ -619,7 +618,7 @@ private fun AppListPane(
             state.scrollToItem(index + 1) // The page heading is the first item.
         }
     }
-    DashboardPane(pageColor) { insets ->
+    DashboardPane(paneColors.list, itemColor = paneColors.listItem) { insets ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = state,

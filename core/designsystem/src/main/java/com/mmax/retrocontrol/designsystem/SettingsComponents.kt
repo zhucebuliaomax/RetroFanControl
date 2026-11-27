@@ -48,6 +48,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
@@ -314,9 +315,14 @@ private fun secondaryMenuItemShapes(index: Int, count: Int): ListItemShapes =
 fun settingsSegmentedShapes(index: Int, count: Int): ListItemShapes =
     ListItemDefaults.segmentedShapes(index = index, count = count)
 
+val LocalSettingsItemContainerColor = staticCompositionLocalOf<Color?> { null }
+
 @Composable
-fun settingsSegmentedColors(containerColor: Color = MaterialTheme.colorScheme.surfaceContainer): ListItemColors =
-    ListItemDefaults.segmentedColors(containerColor = containerColor)
+fun settingsSegmentedColors(containerColor: Color? = null): ListItemColors =
+    ListItemDefaults.segmentedColors(
+        containerColor = containerColor ?: LocalSettingsItemContainerColor.current
+            ?: MaterialTheme.colorScheme.surfaceContainer,
+    )
 
 @Composable
 fun SettingsSegmentScope.SettingsPreferenceRow(
@@ -345,9 +351,7 @@ fun SettingsSegmentScope.SettingsPreferenceRow(
             index = index,
             count = count,
         ),
-        colors = settingsSegmentedColors(
-            containerColor = containerColor ?: MaterialTheme.colorScheme.surfaceContainer,
-        ),
+        colors = settingsSegmentedColors(containerColor),
         trailingContent = trailingContent ?: trailingIcon?.let { icon ->
             {
                 androidx.compose.material3.Icon(
