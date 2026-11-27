@@ -19,7 +19,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldDefaults
@@ -38,11 +42,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+private val PaneSpacing = 8.dp
+
+internal fun Modifier.dashboardPaneMargins(): Modifier {
+    val margins = PaddingValues(PaneSpacing)
+    return padding(margins).consumeWindowInsets(margins)
+}
 
 private fun detailEntrance(widthFraction: Int) =
     slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 500f)) { it / widthFraction } +
@@ -77,13 +89,14 @@ internal fun <T : Any> DashboardListDetail(
     // Keep drawing the departing page while the list expands back to full width.
     var lastDetail by remember { mutableStateOf(selected) }
     if (selected != null) SideEffect { lastDetail = selected }
+    val panel = Modifier.clip(MaterialTheme.shapes.large).background(pageColor)
     ListDetailPaneScaffold(
-        modifier = Modifier.background(pageColor),
-        directive = directive,
+        modifier = Modifier.dashboardPaneMargins(),
+        directive = directive.copy(horizontalPartitionSpacerSize = PaneSpacing),
         value = dashboardPaneValue(directive.maxHorizontalPartitions, showDetail = selected != null),
-        listPane = { AnimatedPane(Modifier.preferredWidth(320.dp)) { showList() } },
+        listPane = { AnimatedPane(Modifier.preferredWidth(320.dp).then(panel)) { showList() } },
         detailPane = {
-            AnimatedPane(enterTransition = detailEntrance(6)) {
+            AnimatedPane(modifier = panel, enterTransition = detailEntrance(6)) {
                 val item = selected ?: lastDetail
                 if (item != null) {
                     AnimatedContent(

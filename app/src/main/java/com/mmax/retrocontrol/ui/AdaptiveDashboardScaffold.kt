@@ -179,6 +179,9 @@ internal fun AdaptiveDashboardScaffold(
     val colors = MaterialTheme.colorScheme
     val showBothPanes = directive.maxHorizontalPartitions > 1
     val paneColors = colors.dashboardSurfaceColors()
+    val singlePageModifier = if (showBothPanes) {
+        Modifier.dashboardPaneMargins().clip(MaterialTheme.shapes.large)
+    } else Modifier
     val navigationItemColors = if (showBothPanes && !isNavigationBar) {
         WideNavigationRailItemDefaults.colors(
             selectedIndicatorColor = colors.secondary,
@@ -245,9 +248,9 @@ internal fun AdaptiveDashboardScaffold(
         navigationSuiteType = navigationSuiteType,
         navigationSuiteColors = NavigationSuiteDefaults.colors(
             shortNavigationBarContainerColor = paneColors.navigation,
-            wideNavigationRailColors = WideNavigationRailDefaults.colors(containerColor = paneColors.navigation),
+            wideNavigationRailColors = WideNavigationRailDefaults.colors(containerColor = Color.Transparent),
             navigationBarContainerColor = paneColors.navigation,
-            navigationRailContainerColor = paneColors.navigation,
+            navigationRailContainerColor = Color.Transparent,
         ),
         navigationItemVerticalArrangement = Arrangement.Center,
         containerColor = paneColors.navigation,
@@ -283,6 +286,7 @@ internal fun AdaptiveDashboardScaffold(
             DashboardDestination.SETTINGS -> DashboardPage(
                 title = stringResource(R.string.nav_access),
                 pageColor = paneColors.page,
+                modifier = singlePageModifier,
             ) {
                 settingsContent()
             }
@@ -290,6 +294,7 @@ internal fun AdaptiveDashboardScaffold(
             DashboardDestination.PERMISSIONS -> DashboardPage(
                 title = stringResource(R.string.nav_permissions),
                 pageColor = paneColors.page,
+                modifier = singlePageModifier,
             ) {
                 permissionsContent()
                 Spacer(Modifier.size(32.dp))
@@ -302,11 +307,12 @@ internal fun AdaptiveDashboardScaffold(
 @Composable
 private fun DashboardPane(
     pageColor: Color,
+    modifier: Modifier = Modifier,
     floatingAction: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         containerColor = pageColor,
         floatingActionButton = floatingAction,
     ) { insets ->
@@ -349,12 +355,13 @@ private fun DashboardHeading(
 private fun DashboardPage(
     title: String,
     pageColor: Color,
+    modifier: Modifier = Modifier,
     contentModifier: Modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
     onBack: (() -> Unit)? = null,
     floatingAction: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
-    DashboardPane(pageColor, floatingAction) { insets ->
+    DashboardPane(pageColor, modifier, floatingAction) { insets ->
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(insets),
             horizontalAlignment = Alignment.CenterHorizontally,
