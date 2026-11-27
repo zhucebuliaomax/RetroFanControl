@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.WideNavigationRailDefaults
+import androidx.compose.material3.WideNavigationRailItemDefaults
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
@@ -105,13 +106,18 @@ private enum class AppListFilter {
     ALL,
 }
 
-internal data class DashboardSurfaceColors(val rail: Color, val list: Color, val detail: Color)
+internal data class DashboardSurfaceColors(
+    val rail: Color,
+    val list: Color,
+    val detail: Color,
+    val listItem: Color,
+)
 
 internal fun ColorScheme.dashboardSurfaceColors(showBothPanes: Boolean): DashboardSurfaceColors =
     if (showBothPanes) {
-        DashboardSurfaceColors(rail = surfaceDim, list = surfaceContainer, detail = surfaceBright)
+        DashboardSurfaceColors(rail = surfaceDim, list = surfaceContainer, detail = surfaceBright, listItem = surface)
     } else {
-        DashboardSurfaceColors(rail = surfaceContainer, list = surface, detail = surface)
+        DashboardSurfaceColors(rail = surfaceContainer, list = surface, detail = surface, listItem = surfaceContainer)
     }
 
 internal enum class DashboardDestination(
@@ -187,7 +193,16 @@ internal fun AdaptiveDashboardScaffold(
         navigationSuiteType == NavigationSuiteType.ShortNavigationBarMedium
 
     val colors = MaterialTheme.colorScheme
-    val paneColors = colors.dashboardSurfaceColors(showBothPanes = directive.maxHorizontalPartitions > 1)
+    val showBothPanes = directive.maxHorizontalPartitions > 1
+    val paneColors = colors.dashboardSurfaceColors(showBothPanes)
+    val navigationItemColors = if (showBothPanes && !isNavigationBar) {
+        WideNavigationRailItemDefaults.colors(
+            selectedIndicatorColor = colors.secondary,
+            selectedIconColor = colors.onSecondary,
+            selectedTextColorStartIconPosition = colors.onSecondary,
+            selectedTextColorTopIconPosition = colors.onSurface,
+        )
+    } else null
     NavigationSuiteScaffold(
         modifier = if (isNavigationBar) Modifier.imePadding() else Modifier,
         navigationItems = {
@@ -195,6 +210,7 @@ internal fun AdaptiveDashboardScaffold(
                 val selected = destination == selectedDestination
                 NavigationSuiteItem(
                     selected = selected,
+                    colors = navigationItemColors,
                     onClick = { onDestinationSelected(destination) },
                     icon = {
                         Icon(
@@ -419,7 +435,7 @@ private fun ControlsPage(
             onControlSelected(null)
         },
         list = {
-            ControlListPane(visibleControl, onControlSelected, controlFocusRequesters, paneColors.list)
+            ControlListPane(visibleControl, onControlSelected, controlFocusRequesters, paneColors)
             LaunchedEffect(returnFocus) {
                 returnFocus?.let { controlFocusRequesters[it.ordinal].requestFocus() }
                 returnFocus = null
@@ -464,15 +480,16 @@ private fun ControlListPane(
     selectedControl: ControlModule?,
     onControlSelected: (ControlModule) -> Unit,
     focusRequesters: List<FocusRequester>,
-    containerColor: Color,
+    paneColors: DashboardSurfaceColors,
 ) {
-    DashboardPane(title = stringResource(R.string.control_title), containerColor = containerColor) {
+    DashboardPane(title = stringResource(R.string.control_title), containerColor = paneColors.list) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             ControlModuleRow(
                 control = ControlModule.PRESET,
+                containerColor = paneColors.listItem,
                 index = 0,
                 count = 1,
                 selected = selectedControl == ControlModule.PRESET,
@@ -497,6 +514,7 @@ private fun ControlListPane(
                 standardControls.forEachIndexed { index, control ->
                     ControlModuleRow(
                         control = control,
+                        containerColor = paneColors.listItem,
                         index = index,
                         count = standardControls.size,
                         selected = control == selectedControl,
@@ -525,6 +543,7 @@ private fun ControlListPane(
 @Composable
 private fun ControlModuleRow(
     control: ControlModule,
+    containerColor: Color,
     index: Int,
     count: Int,
     selected: Boolean,
@@ -534,7 +553,7 @@ private fun ControlModuleRow(
     SegmentedListItem(
         selected = selected,
         onClick = onClick,
-        colors = settingsSegmentedColors(),
+        colors = settingsSegmentedColors(containerColor),
         modifier = modifier
             .fillMaxWidth()
             .bringIntoViewOnFocus(),
@@ -583,7 +602,7 @@ private fun AppsPage(
         list = {
             AppListPane(
                 selectedApp, installedApps, onAppSelected,
-                containerColor = paneColors.list,
+                paneColors = paneColors,
                 returnFocus = returnFocus, onFocusRestored = { returnFocus = null },
                 listActive = selectedApp == null || directive.maxHorizontalPartitions > 1,
             )
@@ -618,7 +637,7 @@ private fun AppListPane(
     selectedApp: String?,
     installedApps: List<InstalledAppInfo>,
     onAppSelected: (String) -> Unit,
-    containerColor: Color,
+    paneColors: DashboardSurfaceColors,
     returnFocus: String?,
     onFocusRestored: () -> Unit,
     listActive: Boolean,
@@ -658,7 +677,7 @@ private fun AppListPane(
         searchExpanded = false
         query = ""
     }
-    DashboardPane(title = stringResource(R.string.nav_apps), containerColor = containerColor, actions = {
+    DashboardPane(title = stringResource(R.string.nav_apps), containerColor = paneColors.list, actions = {
         IconButton(
             onClick = {
                 searchExpanded = true
@@ -762,7 +781,7 @@ private fun AppListPane(
                         }
                         SegmentedListItem(
                             selected = selectedApp == app.packageName,
-                            colors = settingsSegmentedColors(),
+                            colors = settingsSegmentedColors(paneColors.listItem),
                             onClick = {
                                 if (searchFieldFocused) focusManager.clearFocus()
                                 keyboardController?.hide()

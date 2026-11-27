@@ -17,6 +17,7 @@ class DashboardSurfaceColorsTest {
             assertEquals(scheme.surface, colors.list)
             assertEquals(scheme.surface, colors.detail)
             assertEquals(scheme.surfaceContainer, colors.rail)
+            assertEquals(scheme.surfaceContainer, colors.listItem)
         }
     }
 
@@ -27,6 +28,8 @@ class DashboardSurfaceColorsTest {
             assertEquals(scheme.surfaceDim, colors.rail)
             assertEquals(scheme.surfaceContainer, colors.list)
             assertEquals(scheme.surfaceBright, colors.detail)
+            assertEquals(scheme.surface, colors.listItem)
+            assertTrue(colors.listItem != colors.list && colors.listItem != scheme.secondaryContainer)
             assertTrue(colors.rail.luminance() < colors.list.luminance())
             assertTrue(colors.list.luminance() < colors.detail.luminance())
         }

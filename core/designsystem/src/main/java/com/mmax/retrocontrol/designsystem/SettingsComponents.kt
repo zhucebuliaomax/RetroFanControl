@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemColors
@@ -316,8 +315,8 @@ fun settingsSegmentedShapes(index: Int, count: Int): ListItemShapes =
     ListItemDefaults.segmentedShapes(index = index, count = count)
 
 @Composable
-fun settingsSegmentedColors(): ListItemColors =
-    ListItemDefaults.segmentedColors(containerColor = CardDefaults.cardColors().containerColor)
+fun settingsSegmentedColors(containerColor: Color = MaterialTheme.colorScheme.surfaceContainer): ListItemColors =
+    ListItemDefaults.segmentedColors(containerColor = containerColor)
 
 @Composable
 fun SettingsSegmentScope.SettingsPreferenceRow(
@@ -346,8 +345,8 @@ fun SettingsSegmentScope.SettingsPreferenceRow(
             index = index,
             count = count,
         ),
-        colors = ListItemDefaults.segmentedColors(
-            containerColor = containerColor ?: MaterialTheme.colorScheme.surfaceContainerHighest,
+        colors = settingsSegmentedColors(
+            containerColor = containerColor ?: MaterialTheme.colorScheme.surfaceContainer,
         ),
         trailingContent = trailingContent ?: trailingIcon?.let { icon ->
             {
