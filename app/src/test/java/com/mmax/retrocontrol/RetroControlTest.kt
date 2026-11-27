@@ -23,6 +23,9 @@ import com.mmax.retrocontrol.data.FanSelectionSource
 import com.mmax.retrocontrol.data.PresetPreferences
 import com.mmax.retrocontrol.hardware.FanResponseController
 import com.mmax.retrocontrol.hardware.ActiveFanSource
+import com.mmax.retrocontrol.hardware.FanSensorHealth
+import com.mmax.retrocontrol.hardware.NativeFanZone
+import com.mmax.retrocontrol.hardware.restoreNativeFanZones
 import com.mmax.retrocontrol.hardware.FanRuntimePolicy
 import com.mmax.retrocontrol.data.UsbThermalFanControl
 import com.mmax.retrocontrol.hardware.GamepadController
@@ -39,6 +42,42 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RetroControlTest {
+    @Test
+    fun failedHandbackRestoresOtherZonesAndCanBeRetried() {
+        val zones = listOf(
+            NativeFanZone("cpu", "enabled", "step_wise", mapOf("cpu/trip" to 55000)),
+            NativeFanZone("usb", "disabled", "step_wise", mapOf("usb/trip" to 43000)),
+        )
+        val nodes = mutableMapOf("cpu/trip" to "125000", "usb/trip" to "125000")
+        var failCpu = true
+        val write = { path: String, value: String ->
+            if (failCpu && path == "cpu/trip") false else {
+                nodes[path] = value
+                true
+            }
+        }
+        assertFalse(restoreNativeFanZones(zones, nodes::get, write) { true })
+        assertEquals("43000", nodes["usb/trip"])
+        assertEquals("enabled", nodes["cpu/mode"])
+        assertEquals("disabled", nodes["usb/mode"])
+        assertEquals("step_wise", nodes["usb/policy"])
+        failCpu = false
+        assertTrue(restoreNativeFanZones(zones, nodes::get, write) { true })
+        assertEquals("55000", nodes["cpu/trip"])
+    }
+
+    @Test
+    fun missingFanTemperaturePreservesOutputUntilHandbackAndCanRecover() {
+        val health = FanSensorHealth()
+        assertFalse(health.observe(0.0, 100))
+        assertFalse(health.shouldHandBack(5_099))
+        assertFalse(health.observe(Double.NaN, 5_100))
+        assertTrue(health.shouldHandBack(5_100))
+        assertTrue(health.observe(35.0, 6_000))
+        assertFalse(health.missing)
+        assertFalse(health.shouldHandBack(8_000))
+    }
+
     @Test
     fun usbThermalFanCurve_matchesBundledDefaultConfiguration() {
         val points = UsbThermalFanControl.factoryPoints

@@ -29,7 +29,7 @@ object KernelFanThermalController {
         val zoneType: String,
         val kind: ThermalKind,
         val tripIndex: Int,
-        val currentTemp: Int,
+        val currentTemp: Int?,
     ) {
         val tempPath: String = "$zonePath/trip_point_${tripIndex}_temp"
         val preferenceKey: String = buildString {
@@ -40,94 +40,122 @@ object KernelFanThermalController {
         }
     }
 
-    /**
-     * CPU/GPU/USB pwm-fan trips are suppressed so application curves exclusively own the fan.
-     * CPU/GPU frequency throttling, hotplug, thermal pause, and other thermal zones remain intact.
-     */
-    @Synchronized
-    fun apply(
-        prefs: SharedPreferences,
-        disableThermalProtection: Boolean,
-    ): ApplyResult {
-        val trips = discoverFanTrips()
-        if (trips.isEmpty()) {
-            Log.w(TAG, "No CPU/GPU/USB pwm-fan thermal trips found")
-            return ApplyResult.Fault(ERROR_NO_TRIPS)
-        }
+    // The journal is private to the service and survives configuration import and reset.
+    // Paths are reconstructed from live pwm-fan bindings before any journal value is used.
+    private const val BOOT = "boot"
+    private const val ERROR_HANDBACK = "FC-E08"
+    private val policyName = Regex("[A-Za-z0-9_-]+")
+    private val modeNames = setOf("enabled", "disabled")
 
-        val originalEditor = prefs.edit()
-        trips.forEach { trip ->
-            if (!prefs.contains(trip.preferenceKey) &&
-                trip.currentTemp < DISABLED_TRIP_TEMP_MILLIDEGREES
-            ) {
-                originalEditor.putInt(trip.preferenceKey, trip.currentTemp)
+    private fun read(path: String): String? =
+        Shell.cmd("cat $path 2>/dev/null").exec().takeIf { it.isSuccess }?.out?.singleOrNull()?.trim()
+
+    private fun bootId(): String? = read("/proc/sys/kernel/random/boot_id")
+        ?.takeIf { it.matches(Regex("[0-9a-fA-F-]{36}")) }
+
+    private fun write(path: String, value: String): Boolean {
+        val result = Shell.cmd("echo $value > $path 2>/dev/null && cat $path 2>/dev/null").exec()
+        return result.isSuccess && result.out.lastOrNull()?.trim() == value
+    }
+
+    private fun snapshot(
+        trips: List<FanTrip>,
+        prefs: SharedPreferences,
+        journal: SharedPreferences,
+        boot: String,
+    ): Boolean {
+        val editor = journal.edit().clear().putString(BOOT, boot)
+        for ((zone, bindings) in trips.groupBy { it.zonePath }) {
+            val mode = read("$zone/mode")?.takeIf { it in modeNames } ?: return false
+            val policy = read("$zone/policy")?.takeIf { policyName.matches(it) } ?: return false
+            var legacy = false
+            for (trip in bindings) {
+                val current = trip.currentTemp ?: return false
+                val original = if (current == DISABLED_TRIP_TEMP_MILLIDEGREES) {
+                    legacy = true
+                    prefs.all[trip.preferenceKey] as? Int ?: return false
+                } else current
+                if (original !in 1 until DISABLED_TRIP_TEMP_MILLIDEGREES) return false
+                editor.putInt(trip.tempPath, original)
             }
+            editor.putString("$zone/type", bindings.first().zoneType)
+            // Older versions only saved temperatures. Re-enable native protection on handback.
+            editor.putString("$zone/mode", if (legacy) "enabled" else mode)
+            editor.putString("$zone/policy", policy)
         }
-        if (!originalEditor.commit()) {
-            Log.w(TAG, "Unable to persist original pwm-fan trip temperatures")
+        return editor.commit()
+    }
+
+    private fun matchesTopology(trips: List<FanTrip>, values: Map<String, *>): Boolean {
+        val zones = trips.map { it.zonePath }.toSet()
+        return values.size == 1 + trips.size + 3 * zones.size && trips.all {
+            values["${it.zonePath}/type"] == it.zoneType &&
+                (values[it.tempPath] as? Int ?: 0) in 1 until DISABLED_TRIP_TEMP_MILLIDEGREES &&
+                values["${it.zonePath}/mode"] in modeNames &&
+                (values["${it.zonePath}/policy"] as? String)?.matches(policyName) == true
+        }
+    }
+
+    @Synchronized
+    fun restore(journal: SharedPreferences): ApplyResult {
+        if (!journal.contains(BOOT)) return ApplyResult.Success
+        val boot = bootId() ?: return ApplyResult.Fault(ERROR_HANDBACK)
+        if (boot != journal.getString(BOOT, null)) {
+            // sysfs is recreated on boot, so previous node numbers and values are obsolete.
+            return if (journal.edit().clear().commit()) ApplyResult.Success else ApplyResult.Fault(ERROR_BACKUP)
+        }
+        val trips = discoverFanTrips()
+        val values = journal.all
+        val completeTopology = matchesTopology(trips, values)
+        val zones = trips.groupBy { it.zonePath }.mapNotNull { (zone, bindings) ->
+            if (values["$zone/type"] != bindings.first().zoneType) return@mapNotNull null
+            val mode = (values["$zone/mode"] as? String)?.takeIf { it in modeNames } ?: return@mapNotNull null
+            val policy = (values["$zone/policy"] as? String)?.takeIf(policyName::matches) ?: return@mapNotNull null
+            val temperatures = bindings.mapNotNull readTrip@{ trip ->
+                val original = values[trip.tempPath] as? Int ?: return@readTrip null
+                if (original in 1 until DISABLED_TRIP_TEMP_MILLIDEGREES) trip.tempPath to original else null
+            }.toMap()
+            if (temperatures.isEmpty()) null else NativeFanZone(zone, mode, policy, temperatures)
+        }
+        if (zones.isEmpty()) return ApplyResult.Fault(ERROR_HANDBACK)
+        FanController.invalidateDiscovery()
+        val restored = restoreNativeFanZones(zones, ::read, ::write) {
+            FanController.writePercent(0.0) is FanController.WriteResult.Success
+        }
+        FanController.invalidateLastAppliedOutput()
+        if (!restored || !completeTopology || !journal.edit().clear().commit()) return ApplyResult.Fault(ERROR_HANDBACK)
+        Log.i(TAG, "Restored ${trips.size} native fan trips in ${zones.size} zones")
+        return ApplyResult.Success
+    }
+
+    @Synchronized
+    fun apply(prefs: SharedPreferences, journal: SharedPreferences, disableThermalProtection: Boolean): ApplyResult {
+        val boot = bootId() ?: return ApplyResult.Fault(ERROR_BACKUP)
+        val trips = discoverFanTrips()
+        if (trips.isEmpty() || trips.any { it.currentTemp == null }) return ApplyResult.Fault(ERROR_NO_TRIPS)
+        if (journal.getString(BOOT, null) != boot && !snapshot(trips, prefs, journal, boot)) {
             return ApplyResult.Fault(ERROR_BACKUP)
         }
-
-        val zones = trips.groupBy { it.zonePath }
-        val targetModes = zones.mapValues { (_, zoneTrips) ->
-            val kind = zoneTrips.first().kind
-            if (kind == ThermalKind.USB) {
-                "disabled"
-            } else if (
-                disableThermalProtection && kind in setOf(ThermalKind.CPU, ThermalKind.GPU)
-            ) {
-                "disabled"
-            } else {
-                "enabled"
-            }
+        if (!matchesTopology(trips, journal.all)) return ApplyResult.Fault(ERROR_BACKUP)
+        val zones = trips.distinctBy { it.zonePath }
+        val modes = zones.associate { trip ->
+            trip.zonePath to if (trip.kind == ThermalKind.USB || disableThermalProtection) "disabled" else "enabled"
         }
-
-        var firstError: String? = null
-        zones.forEach { (zonePath, zoneTrips) ->
-            if (!setZoneMode(zonePath, zoneTrips.first().zoneType, "disabled")) {
-                if (firstError == null) firstError = ERROR_DISABLE_ZONE
-            }
+        val error = when {
+            !zones.all { write("${it.zonePath}/mode", "disabled") } -> ERROR_DISABLE_ZONE
+            !trips.all { write(it.tempPath, DISABLED_TRIP_TEMP_MILLIDEGREES.toString()) } -> ERROR_WRITE_TRIP
+            !modes.all { (zone, mode) -> write("$zone/mode", mode) } -> ERROR_RESTORE_MODE
+            !releaseFanCoolingDemand() -> ERROR_RELEASE_FAN
+            !verify(trips, modes) -> ERROR_VERIFY
+            else -> null
         }
-        trips.forEach { trip ->
-            val disabled = trip.kind in setOf(
-                ThermalKind.CPU,
-                ThermalKind.GPU,
-                ThermalKind.USB,
-            )
-            val original = prefs.getInt(trip.preferenceKey, trip.currentTemp)
-            val target = if (disabled) DISABLED_TRIP_TEMP_MILLIDEGREES else original
-            if (!Shell.cmd("echo $target > ${trip.tempPath} 2>/dev/null").exec().isSuccess) {
-                if (firstError == null) firstError = ERROR_WRITE_TRIP
-                Log.w(TAG, "Unable to write ${trip.zoneType} fan trip ${trip.tripIndex}")
-            }
+        if (error != null) {
+            Log.w(TAG, "Acquire failed at $error, restoring native policy")
+            val restored = restore(journal)
+            return if (restored is ApplyResult.Fault) restored else ApplyResult.Fault(error)
         }
-        zones.forEach { (zonePath, zoneTrips) ->
-            if (!setZoneMode(
-                    zonePath,
-                    zoneTrips.first().zoneType,
-                    targetModes.getValue(zonePath),
-                )
-            ) {
-                if (firstError == null) firstError = ERROR_RESTORE_MODE
-            }
-        }
-
-        if (!releaseFanCoolingDemand()) {
-            if (firstError == null) firstError = ERROR_RELEASE_FAN
-            Log.w(TAG, "Unable to release stale pwm-fan cooling demand")
-        }
-
-        if (!verify(trips, targetModes)) {
-            if (firstError == null) firstError = ERROR_VERIFY
-        }
-
-        firstError?.let { return ApplyResult.Fault(it) }
         FanController.invalidateLastAppliedOutput()
-        Log.i(
-            TAG,
-            "Applied thermal policy: CPU/GPU/USB fan disabled, " +
-                "protection disabled=$disableThermalProtection",
-        )
+        Log.i(TAG, "Acquired ${trips.size} fan trips in ${zones.size} zones")
         return ApplyResult.Success
     }
 
@@ -147,7 +175,8 @@ object KernelFanThermalController {
             ).exec()
             val mode = state.out.getOrNull(0)?.trim()
             val policy = state.out.getOrNull(1)?.trim()
-            if (mode != "enabled") return@mapNotNull null
+            if (!state.isSuccess || mode !in modeNames) return false
+            if (mode == "disabled") return@mapNotNull null
             if (policy.isNullOrEmpty() || !policy.matches(Regex("[A-Za-z0-9_-]+"))) {
                 return false
             }
@@ -155,11 +184,11 @@ object KernelFanThermalController {
         }
         val policiesToRebind = enabledPolicies.filter { (_, policy) -> policy != "user_space" }
         val script = buildString {
-            append("restore_fan_policies() { ")
+            append("restore_fan_policies() { rc=0; ")
             policiesToRebind.forEach { (zonePath, policy) ->
-                append("echo $policy > $zonePath/policy 2>/dev/null || return 1; ")
+                append("echo $policy > $zonePath/policy 2>/dev/null || rc=1; ")
             }
-            append("}; trap restore_fan_policies EXIT; ")
+            append("return \$rc; }; trap restore_fan_policies EXIT; ")
             policiesToRebind.forEach { (zonePath, _) ->
                 append("echo user_space > $zonePath/policy 2>/dev/null || exit 1; ")
             }
@@ -170,12 +199,6 @@ object KernelFanThermalController {
         val released = Shell.cmd(script).exec().isSuccess
         FanController.invalidateLastAppliedOutput()
         return released
-    }
-
-    private fun setZoneMode(zonePath: String, zoneType: String, mode: String): Boolean {
-        val success = Shell.cmd("echo $mode > $zonePath/mode 2>/dev/null").exec().isSuccess
-        if (!success) Log.w(TAG, "Unable to set $zoneType mode to $mode")
-        return success
     }
 
     private fun discoverFanTrips(): List<FanTrip> {
@@ -192,7 +215,7 @@ object KernelFanThermalController {
         }
         return Shell.cmd(script).exec().out.mapNotNull { line ->
             val fields = line.trim().split('|')
-            if (fields.size != 4) return@mapNotNull null
+            if (fields.size != 4 || !fields[0].matches(Regex("$THERMAL_BASE/thermal_zone[0-9]+"))) return@mapNotNull null
             val kind = when (ThermalClassifier.classify(fields[1])) {
                 ThermalKind.CPU -> ThermalKind.CPU
                 ThermalKind.GPU -> ThermalKind.GPU
@@ -204,7 +227,7 @@ object KernelFanThermalController {
                 zoneType = fields[1],
                 kind = kind,
                 tripIndex = fields[2].toIntOrNull() ?: return@mapNotNull null,
-                currentTemp = fields[3].toIntOrNull() ?: return@mapNotNull null,
+                currentTemp = fields[3].toIntOrNull(),
             )
         }.distinctBy { Triple(it.zonePath, it.zoneType, it.tripIndex) }
     }
@@ -226,4 +249,34 @@ object KernelFanThermalController {
         }
         return tripsMatch && modesMatch
     }
+}
+
+internal data class NativeFanZone(
+    val path: String,
+    val mode: String,
+    val governor: String,
+    val temperatures: Map<String, Int>,
+)
+
+/** Attempt every reachable node even if one write fails; the caller retains the journal for retry. */
+internal fun restoreNativeFanZones(
+    zones: List<NativeFanZone>,
+    read: (String) -> String?,
+    write: (String, String) -> Boolean,
+    stopDirectPwm: () -> Boolean,
+): Boolean {
+    var success = true
+    for (zone in zones) {
+        if (!write("${zone.path}/mode", "disabled")) success = false
+    }
+    if (!stopDirectPwm()) success = false
+    for (zone in zones) {
+        for ((path, temperature) in zone.temperatures) {
+            if (!write(path, temperature.toString())) success = false
+        }
+        val policyPath = "${zone.path}/policy"
+        if (read(policyPath) != zone.governor && !write(policyPath, zone.governor)) success = false
+        if (!write("${zone.path}/mode", zone.mode)) success = false
+    }
+    return success
 }

@@ -65,3 +65,23 @@ object FanRuntimePolicy {
             controlTempC > 0.0 &&
             controlTempC <= firstPointTempC - BELOW_START_MARGIN_C
 }
+
+/** Keeps the last verified output during a short sensor outage, then returns control to the kernel. */
+internal class FanSensorHealth {
+    private var missingSinceMs: Long? = null
+    val missing: Boolean get() = missingSinceMs != null
+
+    fun observe(temperature: Double, nowMs: Long): Boolean {
+        if (temperature.isFinite() && temperature > 0.0) {
+            reset()
+            return true
+        }
+        if (!missing) missingSinceMs = nowMs
+        return false
+    }
+
+    fun shouldHandBack(nowMs: Long): Boolean =
+        missingSinceMs?.let { nowMs - it >= 5_000L } == true
+
+    fun reset() { missingSinceMs = null }
+}

@@ -80,9 +80,19 @@ The USB thermal sensor has a more aggressive cooling policy, intended to protect
 
 ## Relationship to RetroControl fan control
 
-The tables above describe the stock kernel policy. While RetroControl's service is active, it suppresses only the CPU/GPU/USB trip points bound to `pwm-fan`, disables the fan-only `usb-therm` zone, and owns the fan output through `pwm1`. CPU/GPU frequency throttling, hotplug, thermal pause, and other protection mechanisms remain independent.
+With the service running, RetroControl suppresses CPU/GPU/USB trips bound to `pwm-fan` and disables the USB fan zone. CPU/GPU zones remain enabled by default. Selecting the thermal-protection override disables those fan-owning CPU/GPU zones, including their other bindings.
 
-RetroControl reproduces the stock USB fan thresholds as an editable app-owned curve. The service evaluates that curve only from `usb-therm`, evaluates the active app curve from CPU/GPU temperature, and writes the higher requested output. This avoids simultaneous kernel and app writers for the same physical PWM output.
+An active application curve takes priority while the device is in use. Once the screen-off grace period expires, only the USB curve can run, and only with external power. With neither source selected, the service requests zero output.
+
+The service journals the native trip temperatures, modes, governors and boot ID before taking control. Normal service stop and failed acquisition restore the journal and verify readback. A process kill skips the Android stop callback. On its next start the service reconciles the same-boot journal before acquiring again. A reboot recreates sysfs. During migration from beta 40, existing saved thresholds supply the original temperatures for suppressed bindings. Their previous modes were never recorded, so handback enables these zones. Missing readings on an active curve initially hold the last output. After five seconds of observed loss, the service hands the fan back and waits for a valid reading.
+
+## Signed Release check on RP6
+
+Build with the project's configured Release signer, then run the device check with rooted ADB and an existing signed installation. It verifies the APK signer, updates in place, stops the service, compares restored sysfs values with the journal, and restarts the service. The attached RP6 must also have granted RetroControl root access.
+
+```shell
+python3 tools/rp6_release_check.py --build --serial SERIAL
+```
 
 ## Read-only validation commands
 

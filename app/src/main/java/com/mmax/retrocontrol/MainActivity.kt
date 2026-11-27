@@ -82,8 +82,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestRoot(forceRefresh: Boolean) {
-        RootAccessManager.ensureRoot(forceRefresh = forceRefresh) {
-            SystemControlService.startOrUpdate(applicationContext)
+        RootAccessManager.ensureRoot(forceRefresh = forceRefresh) { granted ->
+            if (granted) SystemControlService.startOrUpdate(applicationContext)
         }
     }
 

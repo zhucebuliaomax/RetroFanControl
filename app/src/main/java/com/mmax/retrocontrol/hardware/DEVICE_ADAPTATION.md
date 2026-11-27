@@ -12,15 +12,9 @@ For every zone, the reader loads:
 `ThermalClassifier` recognizes CPU, GPU, DDR/DRAM and battery names
 case-insensitively. Examples include `cpu-1-0`, `cpuss-0`, `mtktscpu`,
 `gpuss-0`, `gpu-thermal`, `ddr`, `dram-thermal` and `battery-thermal`.
-USB thermal zones are exposed as display-only telemetry. Other unrelated zones,
-such as modem and PMIC sensors, are ignored.
+The USB curve uses the selected USB sensor, preferring `usb-therm`. Other unrelated zones, such as modem and PMIC sensors, are ignored.
 
-`KernelFanThermalController` changes only trip points whose `cdev*` binding
-resolves to `pwm-fan`. CPU/GPU fan trips are suppressed by default, while the
-USB fan trips follow the Settings switch. It does not disable thermal-zone
-`mode`, so GPU devfreq throttling, CPU hotplug, thermal pause, and unrelated USB
-protection stay active. Original pwm-fan trip temperatures are saved before the
-first change so enabled policies can be restored.
+`KernelFanThermalController` discovers fan trips through their `pwm-fan` cooling-device binding and records their native trip temperatures, governors and zone modes before taking ownership. CPU/GPU zones stay enabled by default. The protection override disables those zones. The service disables the USB fan zone while it owns the fan. See the [RP6 kernel reference](../../../../../../../../docs/RP6%20Kernel%20Thermal%20Strategy.md) for handback and Release verification.
 
 This is intentionally semantic classification rather than selecting the
 highest temperature from every thermal zone. An unrelated charging or PMIC

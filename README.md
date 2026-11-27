@@ -2,7 +2,7 @@
 
 RetroControl is an app for the **rooted** Retroid Pocket 6 that controls the cooling fan, joystick lighting, and CPU frequency profiles.
 
-**Note:** Although it should work on other similar devices, it has only been tested on the RP6 running LineageOS 23.
+Previous RP6 testing used LineageOS 23. The signed beta 41 fan-control upgrade, native policy handback, and service restart were also tested on the RP6 running LineageOS 24.0 nightly (2026-11-21).
 
 ### What can it do?
 
@@ -47,13 +47,14 @@ Other devices may expose different thermal-zone names or fan-control nodes; read
 ./gradlew :app:assembleDebug
 ./gradlew :app:assembleRelease     #You need to bring your own signing key for the release build.
 ./gradlew :app:testDebugUnitTest
+python3 tools/rp6_release_check.py --build --serial SERIAL   # Build and verify signed Release on a rooted RP6
 ```
 
 ## Disclaimer
 
 This tool has only been tested on the **Retroid Pocket 6 running LineageOS**, not Stock OS or other devices. It requires root access to read the relevant sysfs nodes and control the device.
 
-It reads thermal sensors and writes fan and cpufreq controls through sysfs. While its service is active, it suppresses kernel trips bound specifically to the fan so one app-owned control loop can combine the CPU/GPU and USB fan curves; independent thermal throttling and emergency protections remain available. Incorrect fan curves or CPU frequency limits may affect cooling, stability, battery life, and performance, so use it at your own risk.
+It reads thermal sensors and writes fan and cpufreq controls through sysfs. While its service is active, it suppresses kernel trips bound specifically to the fan and selects the application or USB curve according to the screen and power state. The thermal-protection override also disables the fan-owning CPU/GPU zones and their other bindings. Incorrect fan curves or CPU frequency limits may affect cooling, stability, battery life, and performance, so use it at your own risk.
 
 This project originally started as a fork of [Retroid-Pocket-6-Lineage-OS-Fan-and-RGB-Control](https://github.com/hasan-ege/Retroid-Pocket-6-Lineage-OS-Fan-and-RGB-Control), but after heavy modifications, very little of the original code remains, so I decided to publish it as a standalone repository.
 

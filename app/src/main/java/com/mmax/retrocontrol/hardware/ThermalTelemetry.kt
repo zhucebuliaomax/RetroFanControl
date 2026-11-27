@@ -73,6 +73,10 @@ object ThermalSensorReader {
         return readSensors(listOfNotNull(usb))
     }
 
+    fun invalidateDiscovery() {
+        sensors = null
+    }
+
     private fun readSensors(selected: List<Sensor>): ThermalSnapshot {
         val values = selected.mapNotNull { sensor ->
             val raw = runCatching { sensor.temp.readText().trim().toDouble() }.getOrNull()
@@ -119,7 +123,7 @@ object ThermalSensorReader {
                 Sensor(zone.name, type, kind, temp)
             }
             .orEmpty()
-        sensors = discovered
+        sensors = discovered.takeIf { it.isNotEmpty() }
         return discovered
     }
 
