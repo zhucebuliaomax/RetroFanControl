@@ -160,8 +160,9 @@ object KernelFanThermalController {
     }
 
     /**
-     * Rebinds enabled fan-owning zones to clear step_wise's retained cooling targets.
-     * The original governors are restored before this method returns.
+     * Flushes step_wise's retained cooling targets across every fan-owning zone
+     * (including disabled zones such as usb-therm), clears cur_state to 0, and
+     * restores each zone's original governor and mode before returning.
      */
     @Synchronized
     fun releaseFanCoolingDemand(): Boolean {
@@ -169,33 +170,19 @@ object KernelFanThermalController {
         val zonePaths = discoverFanTrips().map { it.zonePath }.distinct()
         if (zonePaths.isEmpty()) return false
 
-        val enabledPolicies = zonePaths.mapNotNull { zonePath ->
+        val zoneStates = zonePaths.map { zonePath ->
             val state = Shell.cmd(
                 "cat $zonePath/mode 2>/dev/null; cat $zonePath/policy 2>/dev/null"
             ).exec()
             val mode = state.out.getOrNull(0)?.trim()
             val policy = state.out.getOrNull(1)?.trim()
             if (!state.isSuccess || mode !in modeNames) return false
-            if (mode == "disabled") return@mapNotNull null
-            if (policy.isNullOrEmpty() || !policy.matches(Regex("[A-Za-z0-9_-]+"))) {
+            if (policy.isNullOrEmpty() || !policyName.matches(policy)) {
                 return false
             }
-            zonePath to policy
+            FanZoneRuntimeState(zonePath, mode!!, policy)
         }
-        val policiesToRebind = enabledPolicies.filter { (_, policy) -> policy != "user_space" }
-        val script = buildString {
-            append("restore_fan_policies() { rc=0; ")
-            policiesToRebind.forEach { (zonePath, policy) ->
-                append("echo $policy > $zonePath/policy 2>/dev/null || rc=1; ")
-            }
-            append("return \$rc; }; trap restore_fan_policies EXIT; ")
-            policiesToRebind.forEach { (zonePath, _) ->
-                append("echo user_space > $zonePath/policy 2>/dev/null || exit 1; ")
-            }
-            append("echo 0 > $fanPath/cur_state 2>/dev/null || exit 1; ")
-            append("restore_fan_policies || exit 1; trap - EXIT; ")
-            append("[ \"\$(cat $fanPath/cur_state 2>/dev/null)\" = 0 ]")
-        }
+        val script = buildReleaseFanCoolingDemandScript(fanPath, zoneStates)
         val released = Shell.cmd(script).exec().isSuccess
         FanController.invalidateLastAppliedOutput()
         return released
@@ -249,6 +236,46 @@ object KernelFanThermalController {
         }
         return tripsMatch && modesMatch
     }
+}
+
+internal data class FanZoneRuntimeState(
+    val path: String,
+    val mode: String,
+    val policy: String,
+)
+
+/**
+ * Builds a single-shell transaction that clears stale step_wise instance targets
+ * on every fan-owning zone (including disabled ones like usb-therm) while
+ * restoring every zone's original governor and mode on both success and failure.
+ */
+internal fun buildReleaseFanCoolingDemandScript(
+    fanPath: String,
+    zones: List<FanZoneRuntimeState>,
+): String = buildString {
+    val rebindZones = zones.filter { it.policy != "user_space" }
+    append("restore_fan_zones() { rc=0; ")
+    zones.forEach { zone ->
+        append("echo ${zone.policy} > ${zone.path}/policy 2>/dev/null || rc=1; ")
+        append("echo ${zone.mode} > ${zone.path}/mode 2>/dev/null || rc=1; ")
+    }
+    append("return \$rc; }; trap restore_fan_zones EXIT; ")
+    zones.forEach { zone ->
+        if (zone.mode != "disabled") {
+            append("echo disabled > ${zone.path}/mode 2>/dev/null || exit 1; ")
+        }
+    }
+    zones.forEach { zone ->
+        append("echo 0 > $fanPath/cur_state 2>/dev/null || exit 1; ")
+        append("echo enabled > ${zone.path}/mode 2>/dev/null || exit 1; ")
+        append("echo disabled > ${zone.path}/mode 2>/dev/null || exit 1; ")
+    }
+    rebindZones.forEach { zone ->
+        append("echo user_space > ${zone.path}/policy 2>/dev/null || exit 1; ")
+    }
+    append("echo 0 > $fanPath/cur_state 2>/dev/null || exit 1; ")
+    append("restore_fan_zones || exit 1; trap - EXIT; ")
+    append("[ \"\$(cat $fanPath/cur_state 2>/dev/null)\" = 0 ]")
 }
 
 internal data class NativeFanZone(

@@ -24,7 +24,9 @@ import com.mmax.retrocontrol.data.PresetPreferences
 import com.mmax.retrocontrol.hardware.FanResponseController
 import com.mmax.retrocontrol.hardware.ActiveFanSource
 import com.mmax.retrocontrol.hardware.FanSensorHealth
+import com.mmax.retrocontrol.hardware.FanZoneRuntimeState
 import com.mmax.retrocontrol.hardware.NativeFanZone
+import com.mmax.retrocontrol.hardware.buildReleaseFanCoolingDemandScript
 import com.mmax.retrocontrol.hardware.restoreNativeFanZones
 import com.mmax.retrocontrol.hardware.FanRuntimePolicy
 import com.mmax.retrocontrol.data.UsbThermalFanControl
@@ -42,6 +44,41 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RetroControlTest {
+    @Test
+    fun releaseFanCoolingDemandScript_flushesDisabledUsbZoneAndRestoresModes() {
+        val script = buildReleaseFanCoolingDemandScript(
+            fanPath = "/sys/class/thermal/cooling_device36",
+            zones = listOf(
+                FanZoneRuntimeState("/sys/class/thermal/thermal_zone14", "enabled", "step_wise"),
+                FanZoneRuntimeState("/sys/class/thermal/thermal_zone53", "disabled", "step_wise"),
+            ),
+        )
+
+        val disableZ14 = script.indexOf("echo disabled > /sys/class/thermal/thermal_zone14/mode")
+        val flushZ14 = script.indexOf(
+            "echo 0 > /sys/class/thermal/cooling_device36/cur_state 2>/dev/null || exit 1; " +
+                "echo enabled > /sys/class/thermal/thermal_zone14/mode 2>/dev/null || exit 1; " +
+                "echo disabled > /sys/class/thermal/thermal_zone14/mode 2>/dev/null || exit 1; "
+        )
+        val flushZ53 = script.indexOf(
+            "echo 0 > /sys/class/thermal/cooling_device36/cur_state 2>/dev/null || exit 1; " +
+                "echo enabled > /sys/class/thermal/thermal_zone53/mode 2>/dev/null || exit 1; " +
+                "echo disabled > /sys/class/thermal/thermal_zone53/mode 2>/dev/null || exit 1; "
+        )
+        val restoreCall = script.indexOf("restore_fan_zones || exit 1; trap - EXIT;")
+        val verifyZero = script.indexOf("[ \"\$(cat /sys/class/thermal/cooling_device36/cur_state 2>/dev/null)\" = 0 ]")
+
+        assertTrue(script.contains("echo step_wise > /sys/class/thermal/thermal_zone14/policy"))
+        assertTrue(script.contains("echo enabled > /sys/class/thermal/thermal_zone14/mode"))
+        assertTrue(script.contains("echo step_wise > /sys/class/thermal/thermal_zone53/policy"))
+        assertTrue(script.contains("echo disabled > /sys/class/thermal/thermal_zone53/mode"))
+        assertTrue(script.contains("trap restore_fan_zones EXIT;"))
+        assertTrue(disableZ14 in 0 until flushZ14)
+        assertTrue(flushZ14 in 0 until flushZ53)
+        assertTrue(flushZ53 in 0 until restoreCall)
+        assertTrue(restoreCall in 0 until verifyZero)
+    }
+
     @Test
     fun failedHandbackRestoresOtherZonesAndCanBeRetried() {
         val zones = listOf(

@@ -167,6 +167,12 @@ class SystemControlService : Service() {
     private var profileSwitchToast: Toast? = null
     private val overlayAdjustmentMutex = Mutex()
     private val fanLifecycleMutex = Mutex()
+    private val screenOffWakeLockGuard = Any()
+    private val screenOffWakeLock: PowerManager.WakeLock by lazy {
+        getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:ScreenOffSettle")
+            .apply { setReferenceCounted(false) }
+    }
     private var overlay: TelemetryOverlay? = null
     private lateinit var joystickEffects: JoystickEffectEngine
     @Volatile
@@ -398,8 +404,16 @@ class SystemControlService : Service() {
         loadJoystickPreferences()
         applyButtonLayout(force = true)
         applyPerformanceProfile(force = true)
-        startForegroundAppMonitor()
-        startFanLoop()
+        val interactive = getSystemService(PowerManager::class.java).isInteractive
+        if (interactive) {
+            startForegroundAppMonitor()
+            startFanLoop()
+        } else {
+            fanSuspendedForScreenOff = true
+            screenOffStartedAtMs = android.os.SystemClock.elapsedRealtime()
+            joystickEffects.suspendForScreenOff()
+            if (lastChargingPowerConnected) startFanLoop()
+        }
         applyKernelThermalPreferences()
         applyOverlayState()
         FanQuickSettingsTile.requestRefresh(applicationContext)
@@ -410,10 +424,6 @@ class SystemControlService : Service() {
         OverlayTileService.requestRefresh(applicationContext)
         ChargeSpeedQuickSettingsTile.requestRefresh(applicationContext)
         applyChargeSpeed()
-        if (!getSystemService(PowerManager::class.java).isInteractive) {
-            beginScreenOffGracePeriod()
-            joystickEffects.suspendForScreenOff()
-        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -473,6 +483,7 @@ class SystemControlService : Service() {
             chargingReceiverRegistered = false
         }
         screenOffJob?.cancel()
+        releaseScreenOffWakeLock()
         foregroundJob?.cancel()
         fanJob?.cancel()
         performanceJob?.cancel()
@@ -718,6 +729,7 @@ class SystemControlService : Service() {
         foregroundJob = scope.launch {
             while (isActive) {
                 val foreground = ForegroundAppResolver.currentPackageName()
+                if (!isActive || fanSuspendedForScreenOff) break
                 if (foreground == packageName || foreground == SYSTEM_UI_PACKAGE) {
                     delay(1_000L)
                     continue
@@ -1235,6 +1247,7 @@ class SystemControlService : Service() {
         screenOffJob?.cancel()
         screenOffStartedAtMs = nowMs
         val generation = ++screenOffGeneration
+        acquireScreenOffWakeLock(FanRuntimePolicy.SCREEN_OFF_SETTLE_DELAY_MS + 5_000L)
         screenOffJob = scope.launch(fanDispatcher) {
             delay(FanRuntimePolicy.SCREEN_OFF_SETTLE_DELAY_MS)
             settleScreenOffRuntime(generation)
@@ -1246,6 +1259,7 @@ class SystemControlService : Service() {
         screenOffJob = null
         screenOffStartedAtMs = null
         screenOffGeneration++
+        releaseScreenOffWakeLock()
         scope.launch(fanDispatcher) {
             fanLifecycleMutex.withLock {
                 if (!fanSuspendedForScreenOff) return@withLock
@@ -1257,24 +1271,53 @@ class SystemControlService : Service() {
     }
 
     private suspend fun settleScreenOffRuntime(expectedGeneration: Long) {
-        fanLifecycleMutex.withLock {
-            if (expectedGeneration != screenOffGeneration || screenOffStartedAtMs == null) {
-                return@withLock
+        try {
+            fanLifecycleMutex.withLock {
+                if (expectedGeneration != screenOffGeneration || screenOffStartedAtMs == null) {
+                    return@withLock
+                }
+                if (!fanSuspendedForScreenOff) {
+                    fanSuspendedForScreenOff = true
+                    foregroundJob?.cancel()
+                    foregroundJob = null
+                    clearFrequencyTelemetryForScreenOff()
+                }
+                reconcileScreenOffFanRuntimeLocked()
             }
-            if (!fanSuspendedForScreenOff) {
-                fanSuspendedForScreenOff = true
-                foregroundJob?.cancelAndJoin()
-                foregroundJob = null
-                clearFrequencyTelemetryForScreenOff()
+        } finally {
+            if (expectedGeneration == screenOffGeneration) {
+                releaseScreenOffWakeLock()
             }
-            reconcileScreenOffFanRuntimeLocked()
         }
     }
 
     private suspend fun reconcileScreenOffFanRuntime() {
-        fanLifecycleMutex.withLock {
-            if (!fanSuspendedForScreenOff) return@withLock
-            reconcileScreenOffFanRuntimeLocked()
+        val holdWakeLock = !lastChargingPowerConnected
+        if (holdWakeLock) acquireScreenOffWakeLock(5_000L)
+        try {
+            fanLifecycleMutex.withLock {
+                if (!fanSuspendedForScreenOff) return@withLock
+                reconcileScreenOffFanRuntimeLocked()
+            }
+        } finally {
+            if (holdWakeLock && screenOffJob?.isActive != true) {
+                releaseScreenOffWakeLock()
+            }
+        }
+    }
+
+    private fun acquireScreenOffWakeLock(timeoutMs: Long) {
+        synchronized(screenOffWakeLockGuard) {
+            runCatching { screenOffWakeLock.acquire(timeoutMs) }
+                .onFailure { error -> Log.w(TAG, "Unable to acquire screen-off wake lock", error) }
+        }
+    }
+
+    private fun releaseScreenOffWakeLock() {
+        synchronized(screenOffWakeLockGuard) {
+            runCatching {
+                if (screenOffWakeLock.isHeld) screenOffWakeLock.release()
+            }.onFailure { error -> Log.w(TAG, "Unable to release screen-off wake lock", error) }
         }
     }
 
