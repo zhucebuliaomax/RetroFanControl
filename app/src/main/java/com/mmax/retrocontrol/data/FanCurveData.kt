@@ -195,4 +195,20 @@ object FanCurveSerializer {
         val ratio = (tempC - lower.tempC) / (upper.tempC - lower.tempC)
         return lower.speedPercent + ratio * (upper.speedPercent - lower.speedPercent)
     }
+
+    fun interpolateWithHysteresis(
+        tempC: Double,
+        points: List<FanCurvePoint>,
+        currentlyActive: Boolean,
+        hysteresisC: Double = 4.0,
+    ): Double {
+        val sorted = sanitize(points)
+        if (sorted.isEmpty()) return 0.0
+        val startTemp = sorted.first().tempC.toDouble()
+        if (!currentlyActive || tempC >= startTemp) {
+            return interpolate(tempC, sorted)
+        }
+        val stopTemp = startTemp - hysteresisC.coerceAtLeast(0.0)
+        return if (tempC <= stopTemp) 0.0 else sorted.first().speedPercent.toDouble()
+    }
 }

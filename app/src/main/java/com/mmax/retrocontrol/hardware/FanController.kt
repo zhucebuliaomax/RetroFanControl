@@ -10,6 +10,13 @@ object FanController {
     private const val THERMAL_BASE = "/sys/class/thermal"
     private const val HWMON_BASE = "/sys/class/hwmon"
     private const val PWM_MAX = 255
+    internal const val MIN_RELIABLE_PWM = 38
+
+    internal fun percentToPwm(percent: Int): Int {
+        val clamped = percent.coerceIn(0, 100)
+        if (clamped == 0) return 0
+        return (clamped / 100.0 * PWM_MAX).roundToInt().coerceIn(MIN_RELIABLE_PWM, PWM_MAX)
+    }
 
     @Volatile
     private var cachedPath: String? = null
@@ -151,7 +158,7 @@ object FanController {
         val percent = value.roundToInt().coerceIn(0, 100)
         val pwmPath = discoverPwmPath()
         if (pwmPath != null) {
-            val pwm = (percent / 100.0 * PWM_MAX).roundToInt()
+            val pwm = percentToPwm(percent)
             when (val result = writeVerified(pwmPath, pwm)) {
                 PhysicalWriteResult.SUCCESS -> return WriteResult.Success(percent, changed = true)
                 PhysicalWriteResult.UNCHANGED -> return WriteResult.Success(percent, changed = false)
