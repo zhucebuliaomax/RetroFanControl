@@ -8,21 +8,34 @@ object ForegroundAppResolver {
         "(?:u\\d+\\s+)?([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+)/[A-Za-z0-9_.$]+"
     )
 
-    fun currentPackageName(): String? {
-        val activityLines = Shell.cmd("dumpsys activity activities").exec().out
-        val activityLine = activityFieldPriority.firstNotNullOfOrNull { field ->
-            activityLines.firstOrNull { field in it }
-        }
-        componentPattern.find(activityLine.orEmpty())?.let { match ->
-            return match.groupValues[1]
-        }
+    fun currentPackageName(): String? = resolvePackageName(
+        readActivityLines = { Shell.cmd("dumpsys activity activities").exec().out },
+        readWindowDisplayLines = { Shell.cmd("dumpsys window displays").exec().out },
+        readWindowLines = { Shell.cmd("dumpsys window windows").exec().out },
+    )
 
-        val windowLines = Shell.cmd("dumpsys window windows").exec().out
-        val windowLine = windowFieldPriority.firstNotNullOfOrNull { field ->
-            windowLines.firstOrNull { field in it }
-        }
-        return componentPattern.find(windowLine.orEmpty())?.groupValues?.get(1)
+    internal fun resolvePackageName(
+        readActivityLines: () -> List<String>,
+        readWindowDisplayLines: () -> List<String>,
+        readWindowLines: () -> List<String>,
+    ): String? {
+        parseActivityPackage(readActivityLines())?.let { return it }
+        parseWindowPackage(readWindowDisplayLines())?.let { return it }
+        return parseWindowPackage(readWindowLines())
     }
+
+    internal fun parseActivityPackage(lines: List<String>): String? =
+        parsePackage(lines, activityFieldPriority)
+
+    internal fun parseWindowPackage(lines: List<String>): String? =
+        parsePackage(lines, windowFieldPriority)
+
+    private fun parsePackage(lines: List<String>, fieldPriority: List<String>): String? =
+        fieldPriority.firstNotNullOfOrNull { field ->
+            lines.firstNotNullOfOrNull { line ->
+                if (field in line) componentPattern.find(line)?.groupValues?.get(1) else null
+            }
+        }
 
     private val activityFieldPriority = listOf(
         "topResumedActivity=",

@@ -1,5 +1,6 @@
 package com.mmax.retrocontrol.service
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -259,18 +260,22 @@ class SystemControlService : Service() {
     @Volatile
     private var lastRequestedButtonLayoutProfile: ButtonLayoutProfile? = null
 
+    private val tileSyncEchoTracker = TileSyncEchoTracker()
+
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> {
-                    disableOverlayForScreenOff()
-                    beginScreenOffGracePeriod()
-                    joystickEffects.suspendForScreenOff()
-                }
-                Intent.ACTION_USER_PRESENT -> {
-                    resumeFanAfterUnlock()
-                    joystickEffects.resumeAfterScreenOn()
-                }
+            val action = intent?.action ?: return
+            if (action == Intent.ACTION_SCREEN_OFF) {
+                disableOverlayForScreenOff()
+                beginScreenOffGracePeriod()
+                joystickEffects.suspendForScreenOff()
+                return
+            }
+            val keyguardLocked = getSystemService(KeyguardManager::class.java)
+                ?.isKeyguardLocked == true
+            if (shouldResumeRuntimeForScreenAction(action, keyguardLocked)) {
+                resumeFanAfterUnlock()
+                joystickEffects.resumeAfterScreenOn()
             }
         }
     }
@@ -310,6 +315,11 @@ class SystemControlService : Service() {
     }
 
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key != null && isMirroredTilePreferenceKey(key) &&
+            tileSyncEchoTracker.consumeIfMirrored(key, readMirroredPrefValue(key))
+        ) {
+            return@OnSharedPreferenceChangeListener
+        }
         when (key) {
             Prefs.FAN_MODE,
             Prefs.FAN_CURVE_CATALOG,
@@ -323,7 +333,12 @@ class SystemControlService : Service() {
             Prefs.SELECTED_GAME_PROFILE,
             Prefs.SELECTED_NON_GAME_PROFILE,
             Prefs.APP_PROFILE_CATALOG -> {
-                loadFanPreferences()
+                val foreground = foregroundPackageName
+                if (foreground.isNullOrBlank()) {
+                    loadFanPreferences()
+                } else {
+                    syncFanToForegroundApp(foreground)
+                }
                 loadJoystickPreferences()
                 applyButtonLayout()
                 applyPerformanceProfile()
@@ -405,6 +420,7 @@ class SystemControlService : Service() {
             screenReceiver,
             IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_USER_PRESENT)
             },
             ContextCompat.RECEIVER_EXPORTED,
@@ -804,15 +820,15 @@ class SystemControlService : Service() {
                     loadJoystickPreferences()
                     applyButtonLayout()
                     applyPerformanceProfile()
-                    syncTilesToForegroundApp()
+                    val syncedTiles = syncTilesToForegroundApp()
                     showProfileSwitchToast(foreground)
                     Log.i(
                         TAG,
                         "Foreground changed: package=$foreground, " +
                             "fan=${fanConfig.activeProfile?.id ?: "off"}, " +
                             "joystick=${joystickProfile?.id ?: "off"}, " +
-                            "buttons=${lastRequestedButtonLayoutProfile?.id ?: "unmanaged"}, " +
-                            "performance=${lastRequestedPerformanceProfileId ?: "unmanaged"}",
+                            "buttons=${syncedTiles?.buttonLayoutId ?: "unmanaged"}, " +
+                            "performance=${syncedTiles?.performanceProfileId ?: "unmanaged"}",
                     )
                 }
                 delay(1_000L)
@@ -826,6 +842,7 @@ class SystemControlService : Service() {
             suppliedFanConfig = FanCurvePreferences.load(prefs),
             foregroundPackageName = packageName,
             foregroundIsGame = AppProfilePreferences.isGame(this, packageName),
+            onBeforeWrite = ::recordMirroredPreferenceWrite,
         )
         fanConfig = previewFanProfileId
             ?.takeIf { resolved.catalog.profile(it) != null }
@@ -836,18 +853,36 @@ class SystemControlService : Service() {
         FanQuickSettingsTile.requestRefresh(applicationContext)
     }
 
-    private fun syncTilesToForegroundApp() {
-        val packageName = foregroundPackageName ?: return
+    private fun syncTilesToForegroundApp(): SyncedTileTargets? {
+        val packageName = foregroundPackageName ?: return null
         val appIsGame = AppProfilePreferences.isGame(this, packageName)
         val joystick = JoystickProfilePreferences.resolveEffectiveProfile(prefs, packageName, appIsGame)
         if (JoystickSelectionPreferences.load(prefs, JoystickProfilePreferences.load(prefs)).enabled) {
-            joystick?.let { JoystickSelectionPreferences.selectDirectProfile(prefs, it.id) }
+            joystick?.let { profile ->
+                val sourceChanged = recordMirroredPreferenceWrite(
+                    Prefs.JOYSTICK_SELECTION_SOURCE,
+                    "DIRECT",
+                )
+                val profileChanged = recordMirroredPreferenceWrite(
+                    Prefs.JOYSTICK_SELECTION_PROFILE,
+                    profile.id,
+                )
+                val enabledChanged = recordMirroredPreferenceWrite(
+                    Prefs.JOYSTICK_TILE_ENABLED,
+                    true,
+                )
+                if (sourceChanged || profileChanged || enabledChanged) {
+                    JoystickSelectionPreferences.selectDirectProfile(prefs, profile.id)
+                }
+            }
             JoystickQuickSettingsTile.requestRefresh(applicationContext)
         }
 
         val button = ButtonLayoutProfilePreferences.resolveEffectiveProfile(prefs, packageName, appIsGame)
-        if (button == null) ButtonLayoutTilePreferences.clearSelection(prefs)
-        else ButtonLayoutTilePreferences.select(prefs, button.id)
+        if (recordMirroredPreferenceWrite(Prefs.BUTTON_LAYOUT_TILE_PROFILE, button?.id)) {
+            if (button == null) ButtonLayoutTilePreferences.clearSelection(prefs)
+            else ButtonLayoutTilePreferences.select(prefs, button.id)
+        }
         ButtonLayoutQuickSettingsTile.requestRefresh(applicationContext)
 
         val policies = CpuFrequencyController.detectPolicies()
@@ -863,9 +898,44 @@ class SystemControlService : Service() {
         val performanceId = PerformanceProfileResolver.resolveTargetProfileId(
             performanceConfig, presets, apps[packageName], appIsGame,
         )
-        if (performanceId == null) PerformanceTilePreferences.clearSelection(prefs)
-        else PerformanceTilePreferences.select(prefs, performanceId)
+        if (recordMirroredPreferenceWrite(Prefs.PERFORMANCE_TILE_PROFILE, performanceId)) {
+            if (performanceId == null) PerformanceTilePreferences.clearSelection(prefs)
+            else PerformanceTilePreferences.select(prefs, performanceId)
+        }
         PerformanceQuickSettingsTile.requestRefresh(applicationContext)
+        return SyncedTileTargets(
+            buttonLayoutId = button?.id,
+            performanceProfileId = performanceId,
+        )
+    }
+
+    private fun recordMirroredPreferenceWrite(key: String, newValue: Any?): Boolean =
+        tileSyncEchoTracker.recordMirrorWrite(
+            key = key,
+            previousValue = readMirroredPrefValue(key),
+            newValue = newValue,
+        )
+
+    private fun readMirroredPrefValue(key: String): Any? {
+        if (!prefs.contains(key)) return null
+        return when (key) {
+            Prefs.FAN_TILE_ENABLED,
+            Prefs.JOYSTICK_TILE_ENABLED -> prefs.getBoolean(key, false)
+            else -> prefs.getString(key, null)
+        }
+    }
+
+    private fun isMirroredTilePreferenceKey(key: String): Boolean = when (key) {
+        Prefs.FAN_MODE,
+        Prefs.FAN_SELECTION_SOURCE,
+        Prefs.FAN_SELECTION_CURVE,
+        Prefs.FAN_TILE_ENABLED,
+        Prefs.BUTTON_LAYOUT_TILE_PROFILE,
+        Prefs.PERFORMANCE_TILE_PROFILE,
+        Prefs.JOYSTICK_SELECTION_SOURCE,
+        Prefs.JOYSTICK_SELECTION_PROFILE,
+        Prefs.JOYSTICK_TILE_ENABLED -> true
+        else -> false
     }
 
     private fun promoteForMediaProjection() {
@@ -1443,17 +1513,22 @@ class SystemControlService : Service() {
     }
 
     private fun resumeFanAfterUnlock() {
+        val hadPendingScreenOff = screenOffStartedAtMs != null || screenOffJob != null
         screenOffJob?.cancel()
         screenOffJob = null
         screenOffStartedAtMs = null
         screenOffGeneration++
-        ownershipVerifyRequested = true
         releaseScreenOffWakeLock()
         scope.launch(fanDispatcher) {
             fanLifecycleMutex.withLock {
-                if (!fanSuspendedForScreenOff) return@withLock
+                val wasSuspended = fanSuspendedForScreenOff
+                if (wasSuspended || hadPendingScreenOff) {
+                    ownershipVerifyRequested = true
+                }
                 fanSuspendedForScreenOff = false
-                startForegroundAppMonitor()
+                if (wasSuspended || foregroundJob?.isActive != true) {
+                    startForegroundAppMonitor()
+                }
                 if (fanJob?.isActive != true) startFanLoop()
             }
         }
@@ -1712,5 +1787,70 @@ class SystemControlService : Service() {
         if (fanControlFaultCode == null) return
         fanControlFaultCode = null
         requestControlNotificationUpdate()
+    }
+}
+
+private data class SyncedTileTargets(
+    val buttonLayoutId: String?,
+    val performanceProfileId: String?,
+)
+
+internal fun shouldResumeRuntimeForScreenAction(
+    action: String?,
+    keyguardLocked: Boolean,
+): Boolean = when (action) {
+    Intent.ACTION_USER_PRESENT -> true
+    Intent.ACTION_SCREEN_ON -> !keyguardLocked
+    else -> false
+}
+
+/**
+ * Suppresses SharedPreferences change-listener self-echoes produced when the service mirrors
+ * foreground-app selections into Quick Settings tile preference keys across threads, while
+ * allowing real user tile interactions (or concurrent external writes) through immediately.
+ */
+internal class TileSyncEchoTracker {
+    private data class PendingMirror(
+        val latestValue: Any?,
+        val remainingCallbacks: Int,
+    )
+
+    private val lock = Any()
+    private val pending = mutableMapOf<String, PendingMirror>()
+
+    /**
+     * Records an upcoming mirror write if [previousValue] != [newValue].
+     * Returns true when the preference actually needs to be written.
+     */
+    fun recordMirrorWrite(key: String, previousValue: Any?, newValue: Any?): Boolean {
+        if (previousValue == newValue) return false
+        synchronized(lock) {
+            val current = pending[key]
+            pending[key] = PendingMirror(
+                latestValue = newValue,
+                remainingCallbacks = (current?.remainingCallbacks ?: 0) + 1,
+            )
+        }
+        return true
+    }
+
+    /**
+     * Returns true when a change callback for [key] matches a pending mirror write and should be
+     * suppressed. If an external writer changed the key to a different value, clears stale mirror
+     * state and returns false so the external change is applied.
+     */
+    fun consumeIfMirrored(key: String, currentValue: Any?): Boolean = synchronized(lock) {
+        val entry = pending[key] ?: return false
+        if (entry.latestValue != currentValue) {
+            pending.remove(key)
+            return false
+        }
+        val remaining = entry.remainingCallbacks - 1
+        if (remaining <= 0) {
+            pending.remove(key)
+        } else {
+            pending[key] = entry.copy(remainingCallbacks = remaining)
+        }
+        true
     }
 }

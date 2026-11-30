@@ -421,8 +421,23 @@ object PresetPreferences {
 object FanSelectionPreferences {
     private const val SOURCE_PRESET = "PRESET"
     private const val SOURCE_CURVE = "CURVE"
+    internal const val KEY_FAN_TILE_APP_OFF = "fan_tile_app_off"
 
-    fun load(prefs: SharedPreferences, fanConfig: FanControlConfig): FanSelectionConfig {
+    internal data class FanAppSyncResult(
+        val activeProfileId: String?,
+        val selection: FanSelectionConfig,
+        val disabledByApp: Boolean,
+        val persisted: Boolean,
+    )
+
+    fun load(prefs: SharedPreferences, fanConfig: FanControlConfig): FanSelectionConfig =
+        loadInternal(prefs, fanConfig, onBeforeWrite = null)
+
+    private fun loadInternal(
+        prefs: SharedPreferences,
+        fanConfig: FanControlConfig,
+        onBeforeWrite: ((key: String, newValue: Any?) -> Unit)?,
+    ): FanSelectionConfig {
         val storedSource = prefs.getString(Prefs.FAN_SELECTION_SOURCE, null)
         val source = when (storedSource) {
             SOURCE_PRESET -> FanSelectionSource.FollowPreset
@@ -441,14 +456,31 @@ object FanSelectionPreferences {
         }
         val config = FanSelectionConfig(source, enabled)
         if (storedSource == null || (storedSource == SOURCE_CURVE && source is FanSelectionSource.FollowPreset)) {
-            persist(prefs, config)
+            persist(
+                prefs = prefs,
+                config = config,
+                disabledByApp = isDisabledByApp(prefs) && !config.enabled,
+                onBeforeWrite = onBeforeWrite,
+            )
         }
         return config
     }
 
+    internal fun isDisabledByApp(prefs: SharedPreferences): Boolean =
+        prefs.getBoolean(KEY_FAN_TILE_APP_OFF, false)
+
+    internal fun isManuallyDisabled(
+        prefs: SharedPreferences,
+        selection: FanSelectionConfig,
+    ): Boolean = !selection.enabled && !isDisabledByApp(prefs)
+
     fun selectFollowPreset(prefs: SharedPreferences): FanControlConfig {
         val current = FanCurvePreferences.load(prefs)
-        persist(prefs, FanSelectionConfig(FanSelectionSource.FollowPreset, enabled = true))
+        persist(
+            prefs,
+            FanSelectionConfig(FanSelectionSource.FollowPreset, enabled = true),
+            disabledByApp = false,
+        )
         return apply(prefs, current)
     }
 
@@ -458,6 +490,7 @@ object FanSelectionPreferences {
         persist(
             prefs,
             FanSelectionConfig(FanSelectionSource.DirectCurve(profileId), enabled = true),
+            disabledByApp = false,
         )
         return apply(prefs, current)
     }
@@ -465,7 +498,11 @@ object FanSelectionPreferences {
     fun toggle(prefs: SharedPreferences): FanControlConfig {
         val current = FanCurvePreferences.load(prefs)
         val selection = load(prefs, current)
-        persist(prefs, selection.copy(enabled = !selection.enabled))
+        persist(
+            prefs,
+            selection.copy(enabled = !selection.enabled),
+            disabledByApp = false,
+        )
         return apply(prefs, current)
     }
 
@@ -494,30 +531,53 @@ object FanSelectionPreferences {
         suppliedFanConfig: FanControlConfig? = null,
         foregroundPackageName: String,
         foregroundIsGame: Boolean = false,
+    ): FanControlConfig = syncToForegroundApp(
+        prefs = prefs,
+        suppliedFanConfig = suppliedFanConfig,
+        foregroundPackageName = foregroundPackageName,
+        foregroundIsGame = foregroundIsGame,
+        onBeforeWrite = null,
+    )
+
+    internal fun syncToForegroundApp(
+        prefs: SharedPreferences,
+        suppliedFanConfig: FanControlConfig? = null,
+        foregroundPackageName: String,
+        foregroundIsGame: Boolean = false,
+        onBeforeWrite: ((key: String, newValue: Any?) -> Unit)?,
     ): FanControlConfig {
         val current = suppliedFanConfig ?: FanCurvePreferences.load(prefs)
-        val previousSelection = load(prefs, current)
-        if (!previousSelection.enabled) return current.copy(activeProfileId = null)
+        val previousSelection = loadInternal(prefs, current, onBeforeWrite)
+        val previouslyDisabledByApp = isDisabledByApp(prefs)
+        if (!previousSelection.enabled && !previouslyDisabledByApp) {
+            return current.copy(activeProfileId = null)
+        }
         val presetConfig = loadPresetConfig(prefs, current)
         val appProfile = loadAppProfiles(prefs, current, presetConfig)[foregroundPackageName]
-        val targetId = resolveAppTargetProfileId(
+        val syncResult = resolveForegroundSync(
+            currentActiveProfileId = current.activeProfileId,
+            fallbackProfileId = prefs.getString(Prefs.LAST_FAN_CURVE, null),
+            previousSelection = previousSelection,
+            previouslyDisabledByApp = previouslyDisabledByApp,
             presetConfig = presetConfig,
             fanCatalog = current.catalog,
             appProfile = appProfile,
             appIsGame = foregroundIsGame,
         )
-        persist(
-            prefs,
-            selectionForAppTarget(
-                targetId = targetId,
-                previousSelection = previousSelection,
-                fallbackProfileId = current.activeProfileId
-                    ?: prefs.getString(Prefs.LAST_FAN_CURVE, null),
-                fanCatalog = current.catalog,
-            ),
-        )
-        return if (current.activeProfileId == targetId) current
-        else FanCurvePreferences.select(prefs, targetId)
+        if (syncResult.persisted) {
+            persist(
+                prefs = prefs,
+                config = syncResult.selection,
+                disabledByApp = syncResult.disabledByApp,
+                onBeforeWrite = onBeforeWrite,
+            )
+        }
+        return if (current.activeProfileId == syncResult.activeProfileId) {
+            current
+        } else {
+            onBeforeWrite?.invoke(Prefs.FAN_MODE, syncResult.activeProfileId ?: "OFF")
+            FanCurvePreferences.select(prefs, syncResult.activeProfileId)
+        }
     }
 
     /** Resolves the current tile selection without persisting transient app state. */
@@ -529,24 +589,80 @@ object FanSelectionPreferences {
     ): FanControlConfig {
         val current = suppliedFanConfig ?: FanCurvePreferences.load(prefs)
         var selection = load(prefs, current)
+        val disabledByApp = isDisabledByApp(prefs)
         if (
             selection.source is FanSelectionSource.DirectCurve &&
             current.catalog.profile(selection.source.profileId) == null
         ) {
             selection = selection.copy(source = FanSelectionSource.FollowPreset)
-            persist(prefs, selection)
+            persist(prefs, selection, disabledByApp = disabledByApp && !selection.enabled)
         }
         val presetConfig = loadPresetConfig(prefs, current)
         val appProfiles = loadAppProfiles(prefs, current, presetConfig)
         val appProfile = foregroundPackageName?.let(appProfiles::get)
         val targetId = if (foregroundPackageName != null) {
-            if (selection.enabled) {
-                resolveAppTargetProfileId(presetConfig, current.catalog, appProfile, foregroundIsGame)
-            } else null
+            resolveForegroundEffectiveProfileId(
+                selection = selection,
+                disabledByApp = disabledByApp,
+                presetConfig = presetConfig,
+                fanCatalog = current.catalog,
+                appProfile = appProfile,
+                appIsGame = foregroundIsGame,
+            )
         } else {
             resolveTargetProfileId(selection, presetConfig, current.catalog, appProfile, foregroundIsGame)
         }
         return current.copy(activeProfileId = targetId)
+    }
+
+    internal fun resolveForegroundSync(
+        currentActiveProfileId: String?,
+        fallbackProfileId: String?,
+        previousSelection: FanSelectionConfig,
+        previouslyDisabledByApp: Boolean,
+        presetConfig: ControlPresetConfig,
+        fanCatalog: FanCurveCatalog,
+        appProfile: AppControlProfile?,
+        appIsGame: Boolean = false,
+    ): FanAppSyncResult {
+        if (!previousSelection.enabled && !previouslyDisabledByApp) {
+            return FanAppSyncResult(
+                activeProfileId = null,
+                selection = previousSelection,
+                disabledByApp = false,
+                persisted = false,
+            )
+        }
+        val targetId = resolveAppTargetProfileId(
+            presetConfig = presetConfig,
+            fanCatalog = fanCatalog,
+            appProfile = appProfile,
+            appIsGame = appIsGame,
+        )
+        return FanAppSyncResult(
+            activeProfileId = targetId,
+            selection = selectionForAppTarget(
+                targetId = targetId,
+                previousSelection = previousSelection,
+                fallbackProfileId = currentActiveProfileId ?: fallbackProfileId,
+                fanCatalog = fanCatalog,
+            ),
+            disabledByApp = targetId == null,
+            persisted = true,
+        )
+    }
+
+    internal fun resolveForegroundEffectiveProfileId(
+        selection: FanSelectionConfig,
+        disabledByApp: Boolean,
+        presetConfig: ControlPresetConfig,
+        fanCatalog: FanCurveCatalog,
+        appProfile: AppControlProfile?,
+        appIsGame: Boolean = false,
+    ): String? = if (!selection.enabled && !disabledByApp) {
+        null
+    } else {
+        resolveAppTargetProfileId(presetConfig, fanCatalog, appProfile, appIsGame)
     }
 
     private fun loadPresetConfig(
@@ -628,17 +744,26 @@ object FanSelectionPreferences {
         return FanSelectionConfig(source = rememberedSource, enabled = false)
     }
 
-    private fun persist(prefs: SharedPreferences, config: FanSelectionConfig) {
+    private fun persist(
+        prefs: SharedPreferences,
+        config: FanSelectionConfig,
+        disabledByApp: Boolean = false,
+        onBeforeWrite: ((key: String, newValue: Any?) -> Unit)? = null,
+    ) {
+        val sourceValue = if (config.source is FanSelectionSource.FollowPreset) {
+            SOURCE_PRESET
+        } else {
+            SOURCE_CURVE
+        }
+        val curveValue = (config.source as? FanSelectionSource.DirectCurve)?.profileId
+        onBeforeWrite?.invoke(Prefs.FAN_SELECTION_SOURCE, sourceValue)
+        onBeforeWrite?.invoke(Prefs.FAN_SELECTION_CURVE, curveValue)
+        onBeforeWrite?.invoke(Prefs.FAN_TILE_ENABLED, config.enabled)
         prefs.edit {
-            putString(
-                Prefs.FAN_SELECTION_SOURCE,
-                if (config.source is FanSelectionSource.FollowPreset) SOURCE_PRESET else SOURCE_CURVE,
-            )
-            putString(
-                Prefs.FAN_SELECTION_CURVE,
-                (config.source as? FanSelectionSource.DirectCurve)?.profileId,
-            )
+            putString(Prefs.FAN_SELECTION_SOURCE, sourceValue)
+            putString(Prefs.FAN_SELECTION_CURVE, curveValue)
             putBoolean(Prefs.FAN_TILE_ENABLED, config.enabled)
+            putBoolean(KEY_FAN_TILE_APP_OFF, disabledByApp && !config.enabled)
         }
     }
 }
