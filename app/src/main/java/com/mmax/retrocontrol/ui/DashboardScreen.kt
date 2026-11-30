@@ -2,11 +2,15 @@
 
 package com.mmax.retrocontrol.ui
 
+import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import android.os.SystemClock
 import android.provider.Settings
@@ -100,7 +104,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -115,6 +122,7 @@ import com.mmax.retrocontrol.data.ControlItemJson
 import com.mmax.retrocontrol.data.ControlPresetCatalog
 import com.mmax.retrocontrol.data.FanCurvePoint
 import com.mmax.retrocontrol.data.AppProfilePreferences
+import com.mmax.retrocontrol.data.Prefs
 import com.mmax.retrocontrol.data.displayName
 import com.mmax.retrocontrol.designsystem.FocusScrollMargin
 import com.mmax.retrocontrol.designsystem.bringIntoViewOnFocus
@@ -151,6 +159,7 @@ private data class PendingExportFile(
 fun DashboardScreen(
     vm: DashboardViewModel = viewModel(),
     startOnAccess: Boolean = false,
+    notificationPermissionResultCount: Int = 0,
     onProfileSwitchToastsEnabled: (Boolean) -> Unit = {},
     onRefreshRoot: () -> Unit = {},
 ) {
@@ -240,6 +249,11 @@ fun DashboardScreen(
     var notificationsEnabled by remember {
         mutableStateOf(context.areFanNotificationsEnabled())
     }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        notificationsEnabled = context.areFanNotificationsEnabled()
+    }
     var overlayPermissionGranted by remember {
         mutableStateOf(Settings.canDrawOverlays(context))
     }
@@ -287,6 +301,12 @@ fun DashboardScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(notificationPermissionResultCount, context) {
+        if (notificationPermissionResultCount > 0) {
+            notificationsEnabled = context.areFanNotificationsEnabled()
+        }
     }
 
     val thermal = state.telemetry.thermal
@@ -1065,7 +1085,40 @@ fun DashboardScreen(
                 onRefreshRoot = onRefreshRoot,
                 onOpenKernelSu = { context.openKernelSu() },
                 onOpenOverlaySettings = { context.openOverlaySettings() },
-                onOpenNotificationSettings = { context.openFanNotificationSettings() },
+                onOpenNotificationSettings = {
+                    val channelSettings = context.channelNotificationSettingsIntent()
+                    when (
+                        resolveNotificationTapAction(
+                            sdkInt = Build.VERSION.SDK_INT,
+                            runtimePermissionGranted = context.hasPostNotificationsPermission(),
+                            permissionPreviouslyRequested =
+                                context.wasNotificationPermissionRequested(),
+                            shouldShowRationale =
+                                context.shouldShowNotificationPermissionRationale(),
+                            appNotificationsEnabled = NotificationManagerCompat.from(context)
+                                .areNotificationsEnabled(),
+                            canResolveChannelSettings =
+                                channelSettings.resolveActivity(context.packageManager) != null,
+                        )
+                    ) {
+                        NotificationPermissionAction.REQUEST_RUNTIME_PERMISSION -> {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                context.markNotificationPermissionRequested()
+                                notificationPermissionLauncher.launch(
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                )
+                            } else {
+                                context.openFanNotificationSettings(forceAppSettings = true)
+                            }
+                        }
+                        NotificationPermissionAction.OPEN_APP_SETTINGS -> {
+                            context.openFanNotificationSettings(forceAppSettings = true)
+                        }
+                        NotificationPermissionAction.OPEN_CHANNEL_SETTINGS -> {
+                            context.startActivity(channelSettings)
+                        }
+                    }
+                },
                 onOpenAppInfo = { context.openAppInfo() },
                 rootModifier = Modifier
                     .focusRequester(permissionsFocusRequesters[0])
@@ -1689,26 +1742,110 @@ private fun uniqueJsonFileName(itemName: String, usedNames: Set<String>): String
     return candidate
 }
 
+internal const val KEY_NOTIFICATION_PERMISSION_REQUESTED = "notification_permission_requested"
+
+internal enum class NotificationPermissionAction {
+    REQUEST_RUNTIME_PERMISSION,
+    OPEN_APP_SETTINGS,
+    OPEN_CHANNEL_SETTINGS,
+}
+
+internal fun resolveNotificationSettingsAction(
+    appNotificationsEnabled: Boolean,
+    canResolveChannelSettings: Boolean,
+): NotificationPermissionAction = when {
+    !appNotificationsEnabled -> NotificationPermissionAction.OPEN_APP_SETTINGS
+    canResolveChannelSettings -> NotificationPermissionAction.OPEN_CHANNEL_SETTINGS
+    else -> NotificationPermissionAction.OPEN_APP_SETTINGS
+}
+
+internal fun resolveNotificationTapAction(
+    sdkInt: Int,
+    runtimePermissionGranted: Boolean,
+    permissionPreviouslyRequested: Boolean,
+    shouldShowRationale: Boolean,
+    appNotificationsEnabled: Boolean,
+    canResolveChannelSettings: Boolean,
+): NotificationPermissionAction {
+    if (sdkInt >= Build.VERSION_CODES.TIRAMISU && !runtimePermissionGranted) {
+        return if (!permissionPreviouslyRequested || shouldShowRationale) {
+            NotificationPermissionAction.REQUEST_RUNTIME_PERMISSION
+        } else {
+            NotificationPermissionAction.OPEN_APP_SETTINGS
+        }
+    }
+    return resolveNotificationSettingsAction(
+        appNotificationsEnabled = appNotificationsEnabled,
+        canResolveChannelSettings = canResolveChannelSettings,
+    )
+}
+
+internal fun Context.markNotificationPermissionRequested() {
+    getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE).edit {
+        putBoolean(KEY_NOTIFICATION_PERMISSION_REQUESTED, true)
+    }
+}
+
+private fun Context.wasNotificationPermissionRequested(): Boolean =
+    getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE)
+        .getBoolean(KEY_NOTIFICATION_PERMISSION_REQUESTED, false)
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun Context.hasPostNotificationsPermission(): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+
+private fun Context.shouldShowNotificationPermissionRationale(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+    val activity = findActivity() ?: return false
+    return ActivityCompat.shouldShowRequestPermissionRationale(
+        activity,
+        Manifest.permission.POST_NOTIFICATIONS,
+    )
+}
+
 private fun Context.areFanNotificationsEnabled(): Boolean {
+    if (!hasPostNotificationsPermission()) return false
     if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) return false
     val channel = getSystemService(NotificationManager::class.java)
         .getNotificationChannel(SystemControlService.CHANNEL_ID)
     return channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE
 }
 
-private fun Context.openFanNotificationSettings() {
-    val channelSettings = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+private fun Context.channelNotificationSettingsIntent(): Intent =
+    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
         putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
         putExtra(Settings.EXTRA_CHANNEL_ID, SystemControlService.CHANNEL_ID)
     }
-    val appSettings = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+
+private fun Context.appNotificationSettingsIntent(): Intent =
+    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
         putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
     }
+
+private fun Context.openFanNotificationSettings(forceAppSettings: Boolean = false) {
+    val channelSettings = channelNotificationSettingsIntent()
+    val action = if (forceAppSettings) {
+        NotificationPermissionAction.OPEN_APP_SETTINGS
+    } else {
+        resolveNotificationSettingsAction(
+            appNotificationsEnabled = NotificationManagerCompat.from(this).areNotificationsEnabled(),
+            canResolveChannelSettings = channelSettings.resolveActivity(packageManager) != null,
+        )
+    }
     startActivity(
-        if (channelSettings.resolveActivity(packageManager) != null) {
-            channelSettings
-        } else {
-            appSettings
+        when (action) {
+            NotificationPermissionAction.OPEN_CHANNEL_SETTINGS -> channelSettings
+            NotificationPermissionAction.OPEN_APP_SETTINGS,
+            NotificationPermissionAction.REQUEST_RUNTIME_PERMISSION -> appNotificationSettingsIntent()
         }
     )
 }

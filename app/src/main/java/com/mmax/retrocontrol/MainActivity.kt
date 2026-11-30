@@ -14,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
@@ -23,11 +24,16 @@ import com.mmax.retrocontrol.data.Prefs
 import com.mmax.retrocontrol.service.SystemControlService
 import com.mmax.retrocontrol.theme.RetroControlTheme
 import com.mmax.retrocontrol.ui.DashboardScreen
+import com.mmax.retrocontrol.ui.markNotificationPermissionRequested
 
 class MainActivity : ComponentActivity() {
+    private var notificationPermissionResultCount by mutableIntStateOf(0)
+
     private val notificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { }
+    ) {
+        notificationPermissionResultCount++
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,6 +56,7 @@ class MainActivity : ComponentActivity() {
             RetroControlTheme {
                 DashboardScreen(
                     startOnAccess = startOnAccess,
+                    notificationPermissionResultCount = notificationPermissionResultCount,
                     onProfileSwitchToastsEnabled = ::onProfileSwitchToastsEnabled,
                     onRefreshRoot = { requestRoot(forceRefresh = true) },
                 )
@@ -94,6 +101,7 @@ class MainActivity : ComponentActivity() {
             PackageManager.PERMISSION_GRANTED
         ) return
 
+        markNotificationPermissionRequested()
         notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 }
