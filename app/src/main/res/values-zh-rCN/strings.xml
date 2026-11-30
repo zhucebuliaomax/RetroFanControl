@@ -176,6 +176,16 @@
     <string name="button_mapping_up">上</string>
     <string name="button_mapping_left">左</string>
     <string name="button_mapping_right">右</string>
+    <string name="button_mapping_mode">模式</string>
+    <string name="button_mapping_assist">助手</string>
+    <string name="button_mapping_app_switch">最近任务</string>
+    <string name="button_mapping_dnd">勿扰模式</string>
+    <string name="button_mapping_brightness_down">降低亮度</string>
+    <string name="button_mapping_brightness_up">提高亮度</string>
+    <string name="button_mapping_volume_down">降低音量</string>
+    <string name="button_mapping_volume_up">提高音量</string>
+    <string name="button_mapping_screenshot">截屏</string>
+    <string name="button_mapping_power">电源</string>
     <string name="close">关闭</string>
     <string name="delete">删除</string>
     <string name="save">保存</string>

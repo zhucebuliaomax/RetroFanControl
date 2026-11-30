@@ -2,7 +2,7 @@
 
 ## 目标与边界
 
-Button Layout 模块负责 RP6 内置控制器的四项设置：AB/XY 布局、M1 映射、M2 映射和 Trigger mode。布局支持 `Xbox` 与 `Nintendo`；背键支持 `None`、`Home`、`Select`、`Start`、`Back`、`A/B/X/Y`、`L1/L2/L3`、`R1/R2/R3` 和方向键；Trigger mode 支持 `Both`、`Analog` 与 `Digital`。
+Button Layout 模块负责 RP6 内置控制器的四项设置：AB/XY 布局、M1 映射、M2 映射和 Trigger mode。布局支持 `Xbox` 与 `Nintendo`；背键支持 31 项映射（`None`、`Home`、`Select`、`Start`、`Back`、`A/B/X/Y`、`L1/L2/L3`、`R1/R2/R3`、方向键，以及 LineageOS 24 / AynParts 新增的 `C/Z`、`Mode`、`Assistant`、`Recent apps`、`Do Not Disturb`、亮度/音量增减、`Screenshot` 和 `Power`）；Trigger mode 支持 `Both`、`Analog` 与 `Digital`。
 
 RetroControl 不修改 Retroid 系统设置应用的 SharedPreferences。它只在有效配置明确引用某个 Button Layout profile 时写入硬件；profile 中的 `buttonLayoutId == null` 表示“不管理”，此时保留设备当前值。旧 catalog 或导入文件没有 Trigger mode 字段时统一使用 `Both`。
 
@@ -20,7 +20,7 @@ RetroControl 不修改 Retroid 系统设置应用的 SharedPreferences。它只�
 | M2 | `/sys/class/moorechip-joystick/joystick/m1_function` | 下述标准按键值 |
 | Trigger mode | `/sys/class/moorechip-joystick/joystick/triggers` | `both`, `analog`, `digital` |
 
-背键节点的合法值为 `none/home/select/start/back/a/b/x/y/l1/l2/l3/r1/r2/r3/down/up/left/right`。M1 与 M2 可以映射同一个值。`analog` 根据按压深度提供线性输出，`digital` 只提供开关状态并在触发时输出 100%，`both` 同时启用两者。节点权限为 `0660 system:system`，普通第三方应用无法写入，因此由 libsu 的持久 root shell 操作。
+背键节点的 31 个合法值为 `none/home/select/start/back/a/b/x/y/l1/l2/l3/r1/r2/r3/down/up/left/right/c/z/mode/assist/app_switch/dnd/brightness_down/brightness_up/volume_down/volume_up/screenshot/power`（LineageOS 24 / AynParts 默认将 `m0_function` 设为 `c`、`m1_function` 设为 `z`）。M1 与 M2 可以映射同一个值。`analog` 根据按压深度提供线性输出，`digital` 只提供开关状态并在触发时输出 100%，`both` 同时启用两者。节点权限为 `0660 system:system`，普通第三方应用无法写入，因此由 libsu 的持久 root shell 操作。
 
 参考仓库：
 
@@ -53,13 +53,13 @@ Button Layout 与风扇、摇杆灯和性能配置使用相同的 profile/app �
 
 ## 硬件写入流程
 
-`hardware/GamepadController.kt` 是唯一直接访问这三个节点的类。一次应用按以下流程执行：
+`hardware/GamepadController.kt` 是唯一直接访问这四个节点的类。一次应用按以下流程执行：
 
 1. 通过 root shell 读取 Layout、M1、M2 和 Trigger mode；
-2. 解析并验证驱动返回值，未知值作为错误上报，不猜测默认值；
-3. 比较目标值，只为发生变化的字段生成命令；
+2. 写入前以容错方式解析当前快照（`parseObservedState` / `ObservedState`）：仍要求读到完整 4 行状态，但若内核某个节点当前返回尚未收录的未来驱动值，不提前中止，而是将该字段记为 `null` 并视作与目标值不同；
+3. 比较目标值，只为发生变化或当前值不可识别的字段生成写入命令，避免对已匹配的 Layout/Trigger 重复写；
 4. 依次写 M1、M2、Trigger mode，最后写 Layout；
-5. 重新读取四个节点，必须与目标完全一致才报告成功。
+5. 通过严格校验的 `readState`（`parseState`）重新读取四个节点，未知值按错误上报，必须与目标完全一致才报告成功。
 
 驱动处理 Layout 或 Trigger mode 写入时都会注销并重新注册 Android input device，因此必须避免重复写，并把背键映射放在它们之前。M1/M2 的驱动映射会考虑当前 Layout，应用层不自行交换 A/B 或 X/Y。
 
@@ -93,6 +93,6 @@ Button Layout Quick Settings Tile 使用 `icon/sports_esports_24dp_E3E3E3_FILL1_
 
 ## 测试与扩展
 
-本模块的纯逻辑测试覆盖默认 catalog 与 `Both` fallback、相同背键映射、应用覆盖优先级、Tile 循环、驱动值解析以及 M1/M2/Trigger/Layout 写入顺序。硬件节点访问本身需要 RP6 与 root 权限，不能由 JVM 单元测试替代。
+本模块的纯逻辑测试覆盖默认 catalog 与 `Both` fallback、相同背键映射、应用覆盖优先级、Tile 循环、全部 31 项驱动值解析、写入前容错快照与未知值差异写入，以及 M1/M2/Trigger/Layout 写入顺序。硬件节点访问本身需要 RP6 与 root 权限，不能由 JVM 单元测试替代。
 
 如果后续设备使用不同节点或合法值，不应在 UI 或 ViewModel 中添加设备分支。应先确认其驱动 ABI，再抽象硬件后端；数据模型仍应保持枚举验证、差异写入和回读校验三个约束。

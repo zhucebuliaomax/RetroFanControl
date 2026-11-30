@@ -84,6 +84,18 @@ internal val GamepadButtonMapping.labelRes: Int
         GamepadButtonMapping.UP -> R.string.button_mapping_up
         GamepadButtonMapping.LEFT -> R.string.button_mapping_left
         GamepadButtonMapping.RIGHT -> R.string.button_mapping_right
+        GamepadButtonMapping.C -> R.string.button_mapping_c
+        GamepadButtonMapping.Z -> R.string.button_mapping_z
+        GamepadButtonMapping.MODE -> R.string.button_mapping_mode
+        GamepadButtonMapping.ASSIST -> R.string.button_mapping_assist
+        GamepadButtonMapping.APP_SWITCH -> R.string.button_mapping_app_switch
+        GamepadButtonMapping.DND -> R.string.button_mapping_dnd
+        GamepadButtonMapping.BRIGHTNESS_DOWN -> R.string.button_mapping_brightness_down
+        GamepadButtonMapping.BRIGHTNESS_UP -> R.string.button_mapping_brightness_up
+        GamepadButtonMapping.VOLUME_DOWN -> R.string.button_mapping_volume_down
+        GamepadButtonMapping.VOLUME_UP -> R.string.button_mapping_volume_up
+        GamepadButtonMapping.SCREENSHOT -> R.string.button_mapping_screenshot
+        GamepadButtonMapping.POWER -> R.string.button_mapping_power
     }
 
 internal val GamepadTriggerMode.labelRes: Int

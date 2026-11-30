@@ -31,6 +31,18 @@ enum class GamepadButtonMapping(val sysfsValue: String) {
     UP("up"),
     LEFT("left"),
     RIGHT("right"),
+    C("c"),
+    Z("z"),
+    MODE("mode"),
+    ASSIST("assist"),
+    APP_SWITCH("app_switch"),
+    DND("dnd"),
+    BRIGHTNESS_DOWN("brightness_down"),
+    BRIGHTNESS_UP("brightness_up"),
+    VOLUME_DOWN("volume_down"),
+    VOLUME_UP("volume_up"),
+    SCREENSHOT("screenshot"),
+    POWER("power"),
 }
 
 enum class GamepadTriggerMode(val sysfsValue: String) {

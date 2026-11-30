@@ -189,6 +189,18 @@
     <string name="button_mapping_up">Up</string>
     <string name="button_mapping_left">Left</string>
     <string name="button_mapping_right">Right</string>
+    <string name="button_mapping_c" translatable="false">C</string>
+    <string name="button_mapping_z" translatable="false">Z</string>
+    <string name="button_mapping_mode">Mode</string>
+    <string name="button_mapping_assist">Assistant</string>
+    <string name="button_mapping_app_switch">Recent apps</string>
+    <string name="button_mapping_dnd">Do Not Disturb</string>
+    <string name="button_mapping_brightness_down">Brightness down</string>
+    <string name="button_mapping_brightness_up">Brightness up</string>
+    <string name="button_mapping_volume_down">Volume down</string>
+    <string name="button_mapping_volume_up">Volume up</string>
+    <string name="button_mapping_screenshot">Screenshot</string>
+    <string name="button_mapping_power">Power</string>
     <string name="close">Close</string>
     <string name="delete">Delete</string>
     <string name="save">Save</string>
