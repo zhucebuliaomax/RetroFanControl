@@ -9,7 +9,7 @@ import com.topjohnwu.superuser.Shell
 object KernelFanThermalController {
     private const val TAG = "KernelFanThermal"
     private const val THERMAL_BASE = "/sys/class/thermal"
-    private const val DISABLED_TRIP_TEMP_MILLIDEGREES = 125_000
+    internal const val DISABLED_TRIP_TEMP_MILLIDEGREES = 125_000
 
     sealed interface ApplyResult {
         data object Success : ApplyResult
@@ -24,10 +24,10 @@ object KernelFanThermalController {
     private const val ERROR_VERIFY = "FC-E06"
     private const val ERROR_RELEASE_FAN = "FC-E07"
 
-    private data class FanTrip(
+    internal data class FanTrip(
         val zonePath: String,
         val zoneType: String,
-        val kind: ThermalKind,
+        val kind: ThermalKind?,
         val tripIndex: Int,
         val currentTemp: Int?,
     ) {
@@ -44,6 +44,7 @@ object KernelFanThermalController {
     // Paths are reconstructed from live pwm-fan bindings before any journal value is used.
     private const val BOOT = "boot"
     private const val ERROR_HANDBACK = "FC-E08"
+    private val zonePathRegex = Regex("$THERMAL_BASE/thermal_zone[0-9]+")
     private val policyName = Regex("[A-Za-z0-9_-]+")
     private val modeNames = setOf("enabled", "disabled")
 
@@ -139,7 +140,7 @@ object KernelFanThermalController {
         if (!matchesTopology(trips, journal.all)) return ApplyResult.Fault(ERROR_BACKUP)
         val zones = trips.distinctBy { it.zonePath }
         val modes = zones.associate { trip ->
-            trip.zonePath to if (trip.kind == ThermalKind.USB || disableThermalProtection) "disabled" else "enabled"
+            trip.zonePath to targetZoneMode(trip.kind, disableThermalProtection)
         }
         val error = when {
             !zones.all { write("${it.zonePath}/mode", "disabled") } -> ERROR_DISABLE_ZONE
@@ -157,6 +158,16 @@ object KernelFanThermalController {
         FanController.invalidateLastAppliedOutput()
         Log.i(TAG, "Acquired ${trips.size} fan trips in ${zones.size} zones")
         return ApplyResult.Success
+    }
+
+    @Synchronized
+    fun verifyOwnership(disableThermalProtection: Boolean): Boolean {
+        val trips = discoverFanTrips()
+        if (trips.isEmpty() || trips.any { it.currentTemp != DISABLED_TRIP_TEMP_MILLIDEGREES }) {
+            return false
+        }
+        val actualModes = readZoneModes(trips.map { it.zonePath }.distinct())
+        return hasExpectedOwnership(trips, actualModes, disableThermalProtection)
     }
 
     /**
@@ -188,35 +199,77 @@ object KernelFanThermalController {
         return released
     }
 
-    private fun discoverFanTrips(): List<FanTrip> {
-        val script = buildString {
-            append("for z in $THERMAL_BASE/thermal_zone*; do ")
-            append("t=\$(cat \"\$z/type\" 2>/dev/null); ")
-            append("case \"\$t\" in *cpu*|*CPU*|*gpu*|*GPU*|*usb*|*USB*) ;; *) continue;; esac; ")
-            append("for c in \"\$z\"/cdev[0-9]*; do ")
-            append("[ -L \"\$c\" ] || continue; ")
-            append("[ \"\$(cat \"\$c/type\" 2>/dev/null)\" = pwm-fan ] || continue; ")
-            append("n=\${c##*/cdev}; i=\$(cat \"\$z/cdev\${n}_trip_point\" 2>/dev/null); ")
-            append("v=\$(cat \"\$z/trip_point_\${i}_temp\" 2>/dev/null); ")
-            append("echo \"\$z|\$t|\$i|\$v\"; done; done")
+    internal fun targetZoneMode(kind: ThermalKind?, disableThermalProtection: Boolean): String =
+        when (kind) {
+            ThermalKind.USB -> "disabled"
+            ThermalKind.CPU, ThermalKind.GPU -> if (disableThermalProtection) "disabled" else "enabled"
+            else -> "enabled"
         }
-        return Shell.cmd(script).exec().out.mapNotNull { line ->
+
+    internal fun buildDiscoverFanTripsScript(): String = buildString {
+        append("for z in $THERMAL_BASE/thermal_zone*; do ")
+        append("[ -d \"\$z\" ] || continue; ")
+        append("for c in \"\$z\"/cdev[0-9]*; do ")
+        append("[ -L \"\$c\" ] || continue; ")
+        append("[ \"\$(cat \"\$c/type\" 2>/dev/null)\" = pwm-fan ] || continue; ")
+        append("t=\$(cat \"\$z/type\" 2>/dev/null); ")
+        append("n=\${c##*/cdev}; i=\$(cat \"\$z/cdev\${n}_trip_point\" 2>/dev/null); ")
+        append("v=\$(cat \"\$z/trip_point_\${i}_temp\" 2>/dev/null); ")
+        append("echo \"\$z|\$t|\$i|\$v\"; done; done")
+    }
+
+    internal fun parseDiscoveredFanTrips(lines: List<String>): List<FanTrip> =
+        lines.mapNotNull { line ->
             val fields = line.trim().split('|')
-            if (fields.size != 4 || !fields[0].matches(Regex("$THERMAL_BASE/thermal_zone[0-9]+"))) return@mapNotNull null
-            val kind = when (ThermalClassifier.classify(fields[1])) {
-                ThermalKind.CPU -> ThermalKind.CPU
-                ThermalKind.GPU -> ThermalKind.GPU
-                ThermalKind.USB -> ThermalKind.USB
-                else -> return@mapNotNull null
-            }
+            if (fields.size != 4) return@mapNotNull null
+            val zonePath = fields[0].trim()
+            val zoneType = fields[1].trim()
+            if (!zonePathRegex.matches(zonePath) || zoneType.isEmpty()) return@mapNotNull null
+            val tripIndex = fields[2].trim().toIntOrNull()?.takeIf { it >= 0 } ?: return@mapNotNull null
             FanTrip(
-                zonePath = fields[0],
-                zoneType = fields[1],
-                kind = kind,
-                tripIndex = fields[2].toIntOrNull() ?: return@mapNotNull null,
-                currentTemp = fields[3].toIntOrNull(),
+                zonePath = zonePath,
+                zoneType = zoneType,
+                kind = ThermalClassifier.classify(zoneType),
+                tripIndex = tripIndex,
+                currentTemp = fields[3].trim().toIntOrNull(),
             )
         }.distinctBy { Triple(it.zonePath, it.zoneType, it.tripIndex) }
+
+    internal fun buildReadZoneModesScript(zonePaths: List<String>): String =
+        zonePaths.distinct().joinToString("; ") { zonePath ->
+            "echo \"$zonePath|\$(cat \"$zonePath/mode\" 2>/dev/null)\""
+        }
+
+    internal fun parseZoneModes(lines: List<String>): Map<String, String> =
+        lines.mapNotNull { line ->
+            val fields = line.trim().split('|')
+            if (fields.size != 2) return@mapNotNull null
+            val zonePath = fields[0].trim()
+            val mode = fields[1].trim()
+            if (!zonePathRegex.matches(zonePath) || mode !in modeNames) return@mapNotNull null
+            zonePath to mode
+        }.toMap()
+
+    internal fun hasExpectedOwnership(
+        trips: List<FanTrip>,
+        zoneModes: Map<String, String>,
+        disableThermalProtection: Boolean,
+    ): Boolean {
+        if (trips.isEmpty()) return false
+        if (trips.any { it.currentTemp != DISABLED_TRIP_TEMP_MILLIDEGREES }) return false
+        return trips.distinctBy { it.zonePath }.all { trip ->
+            zoneModes[trip.zonePath] == targetZoneMode(trip.kind, disableThermalProtection)
+        }
+    }
+
+    private fun discoverFanTrips(): List<FanTrip> =
+        parseDiscoveredFanTrips(Shell.cmd(buildDiscoverFanTripsScript()).exec().out)
+
+    private fun readZoneModes(zonePaths: List<String>): Map<String, String> {
+        if (zonePaths.isEmpty()) return emptyMap()
+        val result = Shell.cmd(buildReadZoneModesScript(zonePaths)).exec()
+        if (!result.isSuccess) return emptyMap()
+        return parseZoneModes(result.out)
     }
 
     private fun verify(
@@ -227,9 +280,9 @@ object KernelFanThermalController {
             Shell.cmd("cat ${trip.tempPath} 2>/dev/null").exec().out
                 .lastOrNull()?.trim()?.toIntOrNull() == DISABLED_TRIP_TEMP_MILLIDEGREES
         }
+        val actualModes = readZoneModes(targetModes.keys.toList())
         val modesMatch = targetModes.all { (zonePath, expected) ->
-            Shell.cmd("cat $zonePath/mode 2>/dev/null").exec().out
-                .lastOrNull()?.trim() == expected
+            actualModes[zonePath] == expected
         }
         if (!tripsMatch || !modesMatch) {
             Log.w(TAG, "pwm-fan ownership readback verification failed")

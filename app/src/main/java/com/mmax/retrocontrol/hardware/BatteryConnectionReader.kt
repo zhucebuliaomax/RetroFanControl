@@ -9,6 +9,7 @@ data class BatteryConnectionState(
     val powerConnected: Boolean,
     val charging: Boolean,
     val level: Int,
+    val batteryFull: Boolean = false,
 )
 
 object BatteryConnectionReader {
@@ -21,11 +22,22 @@ object BatteryConnectionReader {
         ) ?: BatteryManager.BATTERY_STATUS_UNKNOWN
         val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        return fromExtras(plugged = plugged, status = status, level = level, scale = scale)
+    }
+
+    internal fun fromExtras(
+        plugged: Int,
+        status: Int,
+        level: Int,
+        scale: Int,
+    ): BatteryConnectionState {
         val percentage = if (level >= 0 && scale > 0) level * 100 / scale else 0
         return BatteryConnectionState(
             powerConnected = plugged != 0,
             charging = status == BatteryManager.BATTERY_STATUS_CHARGING,
             level = percentage.coerceIn(0, 100),
+            batteryFull = status == BatteryManager.BATTERY_STATUS_FULL ||
+                (plugged != 0 && percentage >= 100 && status != BatteryManager.BATTERY_STATUS_CHARGING),
         )
     }
 }
