@@ -20,6 +20,7 @@ import com.mmax.retrocontrol.data.BundledDefaultConfig
 import com.mmax.retrocontrol.data.ButtonLayoutProfileCatalog
 import com.mmax.retrocontrol.data.ButtonLayoutProfilePreferences
 import com.mmax.retrocontrol.data.ButtonLayoutTilePreferences
+import com.mmax.retrocontrol.data.ChargeSpeedPreferences
 import com.mmax.retrocontrol.data.FaceButtonLayout
 import com.mmax.retrocontrol.data.GamepadButtonMapping
 import com.mmax.retrocontrol.data.GamepadTriggerMode
@@ -82,6 +83,8 @@ data class DashboardState(
     val autoStartEnabled: Boolean = BundledDefaultConfig.settingBoolean("autoStartEnabled"),
     val profileSwitchToastsEnabled: Boolean = false,
     val usbThermalControl: UsbThermalFanControl = UsbThermalFanControl(),
+    val usbThermalSlowChargeEnabled: Boolean =
+        BundledDefaultConfig.settingBoolean("usbThermalSlowChargeEnabled"),
     val thermalProtectionDisabled: Boolean =
         BundledDefaultConfig.settingBoolean("thermalProtectionDisabled"),
     val ambilightLeftStickLower: Boolean = false,
@@ -198,6 +201,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                     false,
                 ),
                 usbThermalControl = UsbThermalFanCurvePreferences.load(prefs),
+                usbThermalSlowChargeEnabled =
+                    ChargeSpeedPreferences.isUsbThermalSlowChargeEnabled(prefs),
                 thermalProtectionDisabled = prefs.getBoolean(
                     Prefs.THERMAL_PROTECTION_DISABLED,
                     BundledDefaultConfig.settingBoolean("thermalProtectionDisabled"),
@@ -833,6 +838,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             "usbThermalFanCurveDefault",
             FanCurveSerializer.serialize(state.usbThermalControl.profile.defaultPoints),
         )
+        settings.put("usbThermalSlowChargeEnabled", state.usbThermalSlowChargeEnabled)
         settings.put("thermalProtectionDisabled", state.thermalProtectionDisabled)
         settings.put(
             "slowChargingEnabled",
@@ -1079,6 +1085,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                 Prefs.SLOW_CHARGING_ENABLED,
                 this,
             )
+            putBoolean(
+                Prefs.USB_THERMAL_SLOW_CHARGE_ENABLED,
+                settings.optBoolean(
+                    "usbThermalSlowChargeEnabled",
+                    BundledDefaultConfig.settingBoolean("usbThermalSlowChargeEnabled"),
+                ),
+            )
             if (settings.has("overlayX")) putInt(Prefs.OVERLAY_X, settings.getInt("overlayX"))
             if (settings.has("overlayY")) putInt(Prefs.OVERLAY_Y, settings.getInt("overlayY"))
         }
@@ -1167,6 +1180,12 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     fun resetUsbThermalFanCurve() {
         val config = UsbThermalFanCurvePreferences.reset(prefs)
         mutableState.update { it.copy(usbThermalControl = config) }
+        SystemControlService.startOrUpdate(getApplication())
+    }
+
+    fun setUsbThermalSlowChargeEnabled(enabled: Boolean) {
+        ChargeSpeedPreferences.setUsbThermalSlowChargeEnabled(prefs, enabled)
+        mutableState.update { it.copy(usbThermalSlowChargeEnabled = enabled) }
         SystemControlService.startOrUpdate(getApplication())
     }
 

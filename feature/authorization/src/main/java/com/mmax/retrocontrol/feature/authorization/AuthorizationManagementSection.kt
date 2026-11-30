@@ -57,6 +57,7 @@ data class AuthorizationUiState(
     val autoStartEnabled: Boolean,
     val profileSwitchToastsEnabled: Boolean,
     val usbThermalControlEnabled: Boolean,
+    val usbThermalSlowChargeEnabled: Boolean = false,
     val thermalProtectionDisabled: Boolean,
     val overlayPermissionGranted: Boolean,
     val ambilightLeftStickLower: Boolean,
@@ -167,6 +168,7 @@ fun AuthorizationManagementSection(
     onProfileSwitchToastsEnabledChange: (Boolean) -> Unit,
     onUsbThermalControlEnabledChange: (Boolean) -> Unit,
     onUsbThermalFanCurveClick: () -> Unit,
+    onUsbThermalSlowChargeEnabledChange: (Boolean) -> Unit = {},
     onThermalProtectionDisabledChange: (Boolean) -> Unit,
     onAmbilightLeftStickLowerChange: (Boolean) -> Unit,
     onExportData: () -> Unit,
@@ -179,6 +181,7 @@ fun AuthorizationManagementSection(
     ambilightModifier: Modifier = Modifier,
     usbThermalModifier: Modifier = Modifier,
     usbThermalFanCurveModifier: Modifier = Modifier,
+    usbThermalSlowChargeModifier: Modifier = Modifier,
     thermalProtectionModifier: Modifier = Modifier,
     exportDataModifier: Modifier = Modifier,
     importDataModifier: Modifier = Modifier,
@@ -288,7 +291,7 @@ fun AuthorizationManagementSection(
     }
     Spacer(Modifier.height(20.dp))
     SettingsSegmentGroup {
-        val itemCount = if (state.usbThermalControlEnabled) 2 else 1
+        val itemCount = if (state.usbThermalControlEnabled) 3 else 1
         SettingsPreferenceRow(
             index = 0,
             count = itemCount,
@@ -320,6 +323,23 @@ fun AuthorizationManagementSection(
                 onClick = onUsbThermalFanCurveClick,
                 modifier = usbThermalFanCurveModifier,
                 trailingIcon = Icons.Default.ChevronRight,
+            )
+            SettingsPreferenceRow(
+                index = 2,
+                count = itemCount,
+                title = stringResource(R.string.authorization_usb_thermal_slow_charge),
+                summary = stringResource(R.string.authorization_usb_thermal_slow_charge_summary),
+                onClick = {
+                    onUsbThermalSlowChargeEnabledChange(!state.usbThermalSlowChargeEnabled)
+                },
+                modifier = usbThermalSlowChargeModifier,
+                trailingContent = {
+                    Switch(
+                        checked = state.usbThermalSlowChargeEnabled,
+                        onCheckedChange = onUsbThermalSlowChargeEnabledChange,
+                        modifier = Modifier.focusProperties { canFocus = false },
+                    )
+                },
             )
         }
     }
@@ -431,22 +451,27 @@ private fun linkedThermalFooter(
     val start = text.indexOf(strategy)
     if (start < 0) {
         append(text)
-        return@buildAnnotatedString
-    }
-    append(text.substring(0, start))
-    withLink(LinkAnnotation.Url(url)) {
-        withStyle(SpanStyle(color = androidx.compose.ui.graphics.Color.Unspecified)) {
-            append(strategy.replace(' ', '\u00A0'))
-            appendInlineContent(iconId, "↗")
+    } else {
+        append(text.substring(0, start))
+        withLink(LinkAnnotation.Url(url)) {
+            withStyle(SpanStyle(color = androidx.compose.ui.graphics.Color.Unspecified)) {
+                append(strategy.replace(' ', '\u00A0'))
+                appendInlineContent(iconId, "↗")
+            }
         }
+        append(text.substring(start + strategy.length))
     }
-    append(text.substring(start + strategy.length))
-    listOf("43°C", "45°C").forEach { temperature ->
-        val temperatureStart = text.indexOf(temperature)
-        if (temperatureStart >= 0) {
+    val builtText = toString()
+    listOf("48°C", "55°C", "70°C").forEach { temperature ->
+        var temperatureStart = builtText.indexOf(temperature)
+        while (temperatureStart >= 0) {
             addStyle(
                 SpanStyle(fontWeight = FontWeight.Bold),
                 temperatureStart,
+                temperatureStart + temperature.length,
+            )
+            temperatureStart = builtText.indexOf(
+                temperature,
                 temperatureStart + temperature.length,
             )
         }
@@ -455,7 +480,7 @@ private fun linkedThermalFooter(
 
 private fun emphasizedTemperatures(text: String) = buildAnnotatedString {
     append(text)
-    listOf("43°C", "45°C").forEach { temperature ->
+    listOf("48°C", "55°C", "70°C").forEach { temperature ->
         var start = text.indexOf(temperature)
         while (start >= 0) {
             addStyle(

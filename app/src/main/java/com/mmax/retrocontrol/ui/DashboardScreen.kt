@@ -268,7 +268,7 @@ fun DashboardScreen(
         List(presetIds.size) { FocusRequester() }
     }
     val addPresetFocusRequester = remember { FocusRequester() }
-    val settingsFocusRequesters = remember { List(12) { FocusRequester() } }
+    val settingsFocusRequesters = remember { List(13) { FocusRequester() } }
     val permissionsFocusRequesters = remember { List(5) { FocusRequester() } }
     val githubFocusRequester = remember { FocusRequester() }
     val navigationFocusRequesters = remember {
@@ -917,6 +917,7 @@ fun DashboardScreen(
                     autoStartEnabled = state.autoStartEnabled,
                     profileSwitchToastsEnabled = state.profileSwitchToastsEnabled,
                     usbThermalControlEnabled = state.usbThermalControl.enabled,
+                    usbThermalSlowChargeEnabled = state.usbThermalSlowChargeEnabled,
                     thermalProtectionDisabled = state.thermalProtectionDisabled,
                     overlayPermissionGranted = overlayPermissionGranted,
                     ambilightLeftStickLower = state.ambilightLeftStickLower,
@@ -946,6 +947,7 @@ fun DashboardScreen(
                 },
                 onUsbThermalControlEnabledChange = vm::setUsbThermalControlEnabled,
                 onUsbThermalFanCurveClick = { editingUsbThermalCurve = true },
+                onUsbThermalSlowChargeEnabledChange = vm::setUsbThermalSlowChargeEnabled,
                 onThermalProtectionDisabledChange = vm::setThermalProtectionDisabled,
                 onAmbilightLeftStickLowerChange = vm::setAmbilightLeftStickLower,
                 onExportData = { exportDataLauncher.launch("RetroControl-data.json") },
@@ -1003,6 +1005,14 @@ fun DashboardScreen(
                     .focusRequester(settingsFocusRequesters[7])
                     .focusProperties {
                         up = settingsFocusRequesters[6]
+                        down = settingsFocusRequesters[12]
+                        left = FocusRequester.Default
+                        right = FocusRequester.Default
+                    },
+                usbThermalSlowChargeModifier = Modifier
+                    .focusRequester(settingsFocusRequesters[12])
+                    .focusProperties {
+                        up = settingsFocusRequesters[7]
                         down = settingsFocusRequesters[8]
                         left = FocusRequester.Default
                         right = FocusRequester.Default
@@ -1011,7 +1021,7 @@ fun DashboardScreen(
                     .focusRequester(settingsFocusRequesters[8])
                     .focusProperties {
                         up = if (state.usbThermalControl.enabled) {
-                            settingsFocusRequesters[7]
+                            settingsFocusRequesters[12]
                         } else {
                             settingsFocusRequesters[6]
                         }

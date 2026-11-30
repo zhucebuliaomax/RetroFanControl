@@ -51,6 +51,7 @@ object Prefs {
     const val USB_THERMAL_CONTROL_ENABLED = "usb_thermal_control_enabled"
     const val USB_THERMAL_FAN_CURVE = "usb_thermal_fan_curve"
     const val USB_THERMAL_FAN_CURVE_DEFAULT = "usb_thermal_fan_curve_default"
+    const val USB_THERMAL_SLOW_CHARGE_ENABLED = "usb_thermal_slow_charge_enabled"
     const val THERMAL_PROTECTION_DISABLED = "thermal_protection_disabled"
     const val ROOT_NOTICE_ACKNOWLEDGED = "root_notice_acknowledged"
     const val FIRST_LAUNCH_ACCESS_SHOWN = "first_launch_access_shown"

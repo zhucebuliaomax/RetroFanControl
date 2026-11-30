@@ -28,13 +28,15 @@
     <string name="authorization_notifications_disabled">無効</string>
     <string name="authorization_usb_thermal_control">USB 温度制御</string>
     <string name="authorization_usb_thermal_fan_curve">USB 温度ファンカーブ</string>
+    <string name="authorization_usb_thermal_slow_charge">USB 高温時の低速充電</string>
+    <string name="authorization_usb_thermal_slow_charge_summary">USB 温度が 55°C 以上で一時的に低速充電へ切り替え、48°C 以下で自動復帰します</string>
     <string name="authorization_caution">注意</string>
     <string name="authorization_data">データ</string>
     <string name="authorization_export_data">すべてのデータをエクスポート</string>
     <string name="authorization_import_data">データをインポート</string>
     <string name="authorization_import_data_summary">データをインポートしてもローカルデータは置き換えられません</string>
     <string name="authorization_reset_data">すべてのデータをリセット</string>
-    <string name="authorization_usb_thermal_footer">複数の制御元がファンを競合して操作しないよう、カーネルの USB ファン制御は無効化されます。有効にすると、RetroControl は専用の USB 温度カーブを適用し、現在のアプリカーブと比較して高い方の出力を使用します。デフォルトカーブは標準の 43°C と 45°C のしきい値に従います。詳細は RP6 カーネル温度制御戦略を確認してください。</string>
+    <string name="authorization_usb_thermal_footer">複数の制御元がファンを競合して操作しないよう、カーネルの USB ファン制御は無効化されます。有効にすると、充電中に RetroControl は専用の USB 温度カーブを独立して評価し、現在のアプリカーブと比較して高い方の出力を使用します。デフォルトカーブは 48°C から穏やかに回転を開始し、55°C–70°C にかけて段階的に引き上げることで、標準の 43°C/45°C しきい値より静かにしつつ USB の高温から保護します。詳細は RP6 カーネル温度制御戦略を確認してください。</string>
     <string name="authorization_usb_thermal_strategy">RP6 カーネル温度制御戦略</string>
     <string name="authorization_open_usb_thermal_strategy">RP6 カーネル温度制御戦略を開く</string>
     <string name="authorization_usb_thermal_strategy_url">https://github.com/zhucebuliaomax/RetroFanControl/blob/codex/dev/docs/RP6%20Kernel%20Thermal%20Strategy.md</string>

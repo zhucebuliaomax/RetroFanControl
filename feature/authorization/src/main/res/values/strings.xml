@@ -28,13 +28,15 @@
     <string name="authorization_cancel">Cancel</string>
     <string name="authorization_usb_thermal_control">USB thermal control</string>
     <string name="authorization_usb_thermal_fan_curve">USB thermal fan curve</string>
+    <string name="authorization_usb_thermal_slow_charge">USB overheat slow charging</string>
+    <string name="authorization_usb_thermal_slow_charge_summary">Temporarily switch to slow charging above 55°C and restore below 48°C</string>
     <string name="authorization_caution">Caution</string>
     <string name="authorization_data">Data</string>
     <string name="authorization_export_data">Export all data</string>
     <string name="authorization_import_data">Import data</string>
     <string name="authorization_import_data_summary">Importing data will not replace local data</string>
     <string name="authorization_reset_data">Reset all data</string>
-    <string name="authorization_usb_thermal_footer">The kernel USB fan policy is disabled to avoid competing fan owners. When enabled, RetroControl applies a dedicated USB temperature curve and uses the higher output from it and the active app curve. The default curve follows the original 43°C and 45°C thresholds. For more details, check RP6 Kernel Thermal Strategy.</string>
+    <string name="authorization_usb_thermal_footer">The kernel USB fan policy is disabled to avoid competing fan owners. When enabled while charging, RetroControl evaluates a dedicated USB temperature curve independently and uses the higher output between it and the active app curve. The default curve starts gently at 48°C and ramps up through 55°C–70°C, softer than the stock 43°C/45°C thresholds while protecting against high USB temperatures. For more details, check RP6 Kernel Thermal Strategy.</string>
     <string name="authorization_usb_thermal_strategy">RP6 Kernel Thermal Strategy</string>
     <string name="authorization_open_usb_thermal_strategy">Open RP6 Kernel Thermal Strategy</string>
     <string name="authorization_usb_thermal_strategy_url">https://github.com/zhucebuliaomax/RetroFanControl/blob/codex/dev/docs/RP6%20Kernel%20Thermal%20Strategy.md</string>

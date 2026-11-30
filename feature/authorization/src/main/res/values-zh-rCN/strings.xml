@@ -28,13 +28,15 @@
     <string name="authorization_cancel">取消</string>
     <string name="authorization_usb_thermal_control">USB 温控</string>
     <string name="authorization_usb_thermal_fan_curve">USB 温控风扇曲线</string>
+    <string name="authorization_usb_thermal_slow_charge">USB 高温自动慢充</string>
+    <string name="authorization_usb_thermal_slow_charge_summary">USB 温度达到 55°C 时临时切换慢充，回落至 48°C 以下自动恢复</string>
     <string name="authorization_caution">注意</string>
     <string name="authorization_data">数据</string>
     <string name="authorization_export_data">导出所有数据</string>
     <string name="authorization_import_data">导入数据</string>
     <string name="authorization_import_data_summary">导入数据不会替换本地数据</string>
     <string name="authorization_reset_data">重置所有数据</string>
-    <string name="authorization_usb_thermal_footer">为避免多个控制方争抢风扇，内核 USB 风扇策略已被关闭。启用后，RetroControl 会应用独立的 USB 温度曲线，并在它与当前应用曲线之间采用较高的输出。默认曲线沿用原厂 43°C 和 45°C 阈值。更多详情请查看 RP6 内核温控策略。</string>
+    <string name="authorization_usb_thermal_footer">为避免多个控制方争抢风扇，内核 USB 风扇策略已被关闭。启用后，充电时 RetroControl 会独立评估专用 USB 温度曲线，并在它与当前应用曲线之间采用较高的输出。默认曲线从 48°C 温和起转并在 55°C–70°C 区间逐步拉升，相比原厂 43°C/45°C 阈值更柔和，同时兼顾 USB 高温保护。更多详情请查看 RP6 内核温控策略。</string>
     <string name="authorization_usb_thermal_strategy">RP6 内核温控策略</string>
     <string name="authorization_open_usb_thermal_strategy">打开 RP6 内核温控策略</string>
     <string name="authorization_usb_thermal_strategy_url">https://github.com/zhucebuliaomax/RetroFanControl/blob/codex/dev/docs/RP6%20Kernel%20Thermal%20Strategy.md</string>
