@@ -80,9 +80,9 @@ The USB thermal sensor has a more aggressive cooling policy, intended to protect
 
 ## Relationship to RetroControl fan control
 
-With the service running, RetroControl suppresses CPU/GPU/USB trips bound to `pwm-fan` and disables the USB fan zone. CPU/GPU zones remain enabled by default. Selecting the thermal-protection override disables those fan-owning CPU/GPU zones, including their other bindings.
+With the service running, RetroControl suppresses all thermal trips bound to `pwm-fan` across thermal zones and disables the USB fan zone. Non-USB zones remain enabled by default. Selecting the thermal-protection override disables fan-owning CPU/GPU zones, including their other bindings.
 
-An active application curve takes priority while the device is in use. Once the screen-off grace period expires, only the USB curve can run, and only with external power. With neither source selected, the service requests zero output.
+While the device is interactive and external power is connected, RetroControl evaluates the application curve and the USB curve independently and applies the higher output (`max(app, usb)`). Once the screen-off grace period expires, only the USB curve runs, and only with external power. With neither source eligible, the service requests zero output.
 
 The service journals the native trip temperatures, modes, governors and boot ID before taking control. Normal service stop and failed acquisition restore the journal and verify readback. A process kill skips the Android stop callback. On its next start the service reconciles the same-boot journal before acquiring again. A reboot recreates sysfs. During migration from beta 40, existing saved thresholds supply the original temperatures for suppressed bindings. Their previous modes were never recorded, so handback enables these zones. Missing readings on an active curve initially hold the last output. After five seconds of observed loss, the service hands the fan back and waits for a valid reading.
 

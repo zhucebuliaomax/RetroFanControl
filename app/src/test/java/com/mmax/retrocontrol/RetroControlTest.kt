@@ -119,11 +119,11 @@ class RetroControlTest {
     fun usbThermalFanCurve_matchesBundledDefaultConfiguration() {
         val points = UsbThermalFanControl.factoryPoints
 
-        assertEquals(0.0, FanCurveSerializer.interpolate(49.9, points), 0.0)
-        assertEquals(20.0, FanCurveSerializer.interpolate(50.0, points), 0.0)
-        assertEquals(20.0, FanCurveSerializer.interpolate(60.0, points), 0.0)
-        assertEquals(30.0, FanCurveSerializer.interpolate(70.0, points), 0.0)
-        assertEquals(40.0, FanCurveSerializer.interpolate(80.0, points), 0.0)
+        assertEquals(0.0, FanCurveSerializer.interpolate(47.9, points), 0.0)
+        assertEquals(20.0, FanCurveSerializer.interpolate(48.0, points), 0.0)
+        assertEquals(40.0, FanCurveSerializer.interpolate(55.0, points), 0.0)
+        assertEquals(65.0, FanCurveSerializer.interpolate(62.0, points), 0.0)
+        assertEquals(100.0, FanCurveSerializer.interpolate(70.0, points), 0.0)
     }
 
     @Test
@@ -385,15 +385,21 @@ class RetroControlTest {
     }
 
     @Test
-    fun sustainedChange_rampsOverFiveSeconds() {
+    fun sustainedChange_rampsUpQuicklyAndDownOverFiveSeconds() {
         val controller = FanResponseController()
         controller.resetImmediate(tempC = 50.0, percent = 25.0, nowMs = 0L)
-        repeat(6) { index ->
-            controller.update(60.0, (index + 1) * 500L) { 75.0 }
-        }
-        assertEquals(25.0, controller.currentLevel(3_000L), 0.001)
-        assertEquals(50.0, controller.currentLevel(5_500L), 0.001)
-        assertEquals(75.0, controller.currentLevel(8_000L), 0.001)
+        // Sliding window triggers once 3 samples accumulate (t=0, 500, 1000 -> median 60 -> target 75).
+        controller.update(60.0, 500L) { 75.0 }
+        controller.update(60.0, 1_000L) { 75.0 }
+        assertEquals(25.0, controller.currentLevel(1_000L), 0.001)
+        assertEquals(50.0, controller.currentLevel(2_000L), 0.001)
+        assertEquals(75.0, controller.currentLevel(3_000L), 0.001)
+
+        // Cooling ramps down smoothly over five seconds starting when the sliding window evaluates at t=5000.
+        controller.update(40.0, 5_000L) { 25.0 }
+        assertEquals(75.0, controller.currentLevel(5_000L), 0.001)
+        assertEquals(50.0, controller.currentLevel(7_500L), 0.001)
+        assertEquals(25.0, controller.currentLevel(10_000L), 0.001)
     }
 
     @Test
@@ -401,14 +407,13 @@ class RetroControlTest {
         val controller = FanResponseController()
         controller.resetImmediate(tempC = 50.0, percent = 25.0, nowMs = 0L)
 
-        listOf(317L, 641L, 966L, 1_292L, 1_619L, 1_947L, 2_276L, 2_606L, 2_936L, 3_267L)
-            .forEach { nowMs ->
-                controller.update(70.0, nowMs) { 75.0 }
-            }
+        // Sample 1 at 0 ms (50°C), sample 2 at 317 ms (70°C), sample 3 at 641 ms (70°C) -> median 70°C triggers 2 s ramp-up.
+        controller.update(70.0, 317L) { 75.0 }
+        controller.update(70.0, 641L) { 75.0 }
 
-        assertEquals(25.0, controller.currentLevel(3_267L), 0.001)
-        assertEquals(50.0, controller.currentLevel(5_767L), 0.001)
-        assertEquals(75.0, controller.currentLevel(8_267L), 0.001)
+        assertEquals(25.0, controller.currentLevel(641L), 0.001)
+        assertEquals(50.0, controller.currentLevel(1_641L), 0.001)
+        assertEquals(75.0, controller.currentLevel(2_641L), 0.001)
     }
 
     @Test
@@ -624,9 +629,9 @@ class RetroControlTest {
     }
 
     @Test
-    fun fanRuntime_applicationCurveOverridesUsbWhileInteractive() {
+    fun fanRuntime_runsBothApplicationAndUsbWhenInteractiveAndCharging() {
         assertEquals(
-            ActiveFanSource.APPLICATION,
+            ActiveFanSource.BOTH,
             FanRuntimePolicy.selectSource(
                 applicationCurveEnabled = true,
                 applicationSuspendedForScreenOff = false,
@@ -634,6 +639,18 @@ class RetroControlTest {
                 externalPowerConnected = true,
             ),
         )
+        assertEquals(
+            ActiveFanSource.APPLICATION,
+            FanRuntimePolicy.selectSource(
+                applicationCurveEnabled = true,
+                applicationSuspendedForScreenOff = false,
+                usbCurveEnabled = true,
+                externalPowerConnected = false,
+            ),
+        )
+        assertEquals(65.0, FanRuntimePolicy.combineOutputs(15.0, 65.0), 0.001)
+        assertEquals(45.0, FanRuntimePolicy.combineOutputs(45.0, 20.0), 0.001)
+        assertEquals(0.0, FanRuntimePolicy.combineOutputs(null, null), 0.001)
     }
 
     @Test
@@ -650,6 +667,95 @@ class RetroControlTest {
             ActiveFanSource.NONE,
             FanRuntimePolicy.selectSource(false, false, true, false),
         )
+    }
+
+    @Test
+    fun fanRuntime_slowsScreenOffUsbPollingWhenBatteryFullAndCool() {
+        assertEquals(
+            FanRuntimePolicy.SCREEN_OFF_FULL_COOL_USB_INTERVAL_MS,
+            FanRuntimePolicy.usbSampleIntervalMs(
+                screenOffSettled = true,
+                batteryFull = true,
+                belowUsbStart = true,
+            ),
+        )
+        assertEquals(
+            FanRuntimePolicy.SCREEN_OFF_CHARGING_SAMPLE_INTERVAL_MS,
+            FanRuntimePolicy.usbSampleIntervalMs(
+                screenOffSettled = true,
+                batteryFull = true,
+                belowUsbStart = false,
+            ),
+        )
+        assertEquals(
+            FanRuntimePolicy.SCREEN_OFF_CHARGING_SAMPLE_INTERVAL_MS,
+            FanRuntimePolicy.usbSampleIntervalMs(
+                screenOffSettled = true,
+                batteryFull = false,
+                belowUsbStart = true,
+            ),
+        )
+    }
+
+    @Test
+    fun fanRuntime_usbSlowChargeOverrideUsesHysteresisAndPreservesManualSlowCharge() {
+        // Stays off below trigger
+        assertFalse(
+            FanRuntimePolicy.resolveUsbSlowChargeOverride(
+                featureEnabled = true,
+                externalPowerConnected = true,
+                usbTempC = 54.9,
+                currentlyOverridden = false,
+            ),
+        )
+        // Triggers at 55°C
+        assertTrue(
+            FanRuntimePolicy.resolveUsbSlowChargeOverride(
+                featureEnabled = true,
+                externalPowerConnected = true,
+                usbTempC = 55.0,
+                currentlyOverridden = false,
+            ),
+        )
+        // Holds between 48°C and 55°C
+        assertTrue(
+            FanRuntimePolicy.resolveUsbSlowChargeOverride(
+                featureEnabled = true,
+                externalPowerConnected = true,
+                usbTempC = 50.0,
+                currentlyOverridden = true,
+            ),
+        )
+        // Releases at 48°C
+        assertFalse(
+            FanRuntimePolicy.resolveUsbSlowChargeOverride(
+                featureEnabled = true,
+                externalPowerConnected = true,
+                usbTempC = 48.0,
+                currentlyOverridden = true,
+            ),
+        )
+        // Immediately releases when unplugged or feature disabled
+        assertFalse(
+            FanRuntimePolicy.resolveUsbSlowChargeOverride(
+                featureEnabled = true,
+                externalPowerConnected = false,
+                usbTempC = 60.0,
+                currentlyOverridden = true,
+            ),
+        )
+        assertFalse(
+            FanRuntimePolicy.resolveUsbSlowChargeOverride(
+                featureEnabled = false,
+                externalPowerConnected = true,
+                usbTempC = 60.0,
+                currentlyOverridden = true,
+            ),
+        )
+        // User manual slow charging is never turned off when override releases
+        assertTrue(FanRuntimePolicy.effectiveSlowChargingEnabled(userSlowChargingEnabled = true, usbThermalSlowChargeOverride = false))
+        assertTrue(FanRuntimePolicy.effectiveSlowChargingEnabled(userSlowChargingEnabled = false, usbThermalSlowChargeOverride = true))
+        assertFalse(FanRuntimePolicy.effectiveSlowChargingEnabled(userSlowChargingEnabled = false, usbThermalSlowChargeOverride = false))
     }
 
     @Test

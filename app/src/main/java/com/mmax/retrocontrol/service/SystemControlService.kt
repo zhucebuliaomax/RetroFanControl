@@ -191,6 +191,21 @@ class SystemControlService : Service() {
     private var lastChargingPowerConnected = false
 
     @Volatile
+    private var lastBatteryFull = false
+
+    @Volatile
+    private var usbThermalSlowChargeEnabled = false
+
+    @Volatile
+    private var usbThermalSlowChargeOverride = false
+
+    @Volatile
+    private var lastAppliedSlowChargeState: Boolean? = null
+
+    @Volatile
+    private var ownershipVerifyRequested = false
+
+    @Volatile
     private var foregroundPackageName: String? = null
 
     @Volatile
@@ -277,7 +292,15 @@ class SystemControlService : Service() {
             )
             val powerChanged = lastChargingPowerConnected != battery.powerConnected
             lastChargingPowerConnected = battery.powerConnected
-            if (powerChanged) usbFanRevision++
+            lastBatteryFull = battery.batteryFull
+            if (powerChanged) {
+                usbFanRevision++
+                if (battery.powerConnected) {
+                    ownershipVerifyRequested = true
+                } else {
+                    releaseUsbThermalSlowChargeOverride()
+                }
+            }
             if (powerChanged && fanSuspendedForScreenOff) {
                 scope.launch(fanDispatcher) { reconcileScreenOffFanRuntime() }
             }
@@ -352,7 +375,8 @@ class SystemControlService : Service() {
             Prefs.AMBILIGHT_LEFT_STICK_LAYOUT -> joystickEffects.setAmbilightLeftStickLayout(
                 AmbilightPreferences.leftStickLayout(prefs)
             )
-            Prefs.SLOW_CHARGING_ENABLED -> applyChargeSpeed()
+            Prefs.SLOW_CHARGING_ENABLED -> applyChargeSpeed(force = true)
+            Prefs.USB_THERMAL_SLOW_CHARGE_ENABLED -> loadUsbThermalSlowChargePreference()
             Prefs.OVERLAY_ENABLED -> {
                 loadOverlayPreference()
                 applyOverlayState()
@@ -386,7 +410,9 @@ class SystemControlService : Service() {
             ContextCompat.RECEIVER_EXPORTED,
         )
         screenReceiverRegistered = true
-        lastChargingPowerConnected = BatteryConnectionReader.read(this).powerConnected
+        val initialBattery = BatteryConnectionReader.read(this)
+        lastChargingPowerConnected = initialBattery.powerConnected
+        lastBatteryFull = initialBattery.batteryFull
         ContextCompat.registerReceiver(
             this,
             chargingReceiver,
@@ -401,6 +427,7 @@ class SystemControlService : Service() {
 
         startOrdinaryForeground()
         loadUsbThermalPreferences()
+        loadUsbThermalSlowChargePreference()
         loadJoystickPreferences()
         applyButtonLayout(force = true)
         applyPerformanceProfile(force = true)
@@ -423,7 +450,7 @@ class SystemControlService : Service() {
         ButtonLayoutQuickSettingsTile.requestRefresh(applicationContext)
         OverlayTileService.requestRefresh(applicationContext)
         ChargeSpeedQuickSettingsTile.requestRefresh(applicationContext)
-        applyChargeSpeed()
+        applyChargeSpeed(force = true)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -431,10 +458,11 @@ class SystemControlService : Service() {
             ACTION_UPDATE -> {
                 applyKernelThermalPreferences(onlyIfNeeded = true)
                 loadFanPreferences()
+                loadUsbThermalSlowChargePreference()
                 loadJoystickPreferences(force = true)
                 applyButtonLayout(force = true)
                 applyPerformanceProfile(force = true)
-                applyChargeSpeed()
+                applyChargeSpeed(force = true)
             }
             ACTION_SET_PROJECTION_INTENT -> {
                 val token = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -493,8 +521,15 @@ class SystemControlService : Service() {
         overlay?.hide()
         overlay = null
         joystickEffects.destroy()
+        val restoreSlowChargeOnDestroy = usbThermalSlowChargeOverride
+        usbThermalSlowChargeOverride = false
+        val userSlowCharging = ChargeSpeedPreferences.isSlowChargingEnabled(prefs)
         scope.cancel()
         CoroutineScope(fanDispatcher).launch {
+            if (restoreSlowChargeOnDestroy) {
+                ChargeSpeedController.setSlowChargingEnabled(userSlowCharging)
+                    .onFailure { error -> Log.e(TAG, "Unable to restore charging speed", error) }
+            }
             val result = KernelFanThermalController.restore(fanJournal)
             if (result is KernelFanThermalController.ApplyResult.Fault) {
                 Log.e(TAG, "Fan handback failed: ${result.code}")
@@ -523,6 +558,22 @@ class SystemControlService : Service() {
     private fun loadUsbThermalPreferences() {
         usbThermalControl = UsbThermalFanCurvePreferences.load(prefs)
         usbFanRevision++
+        if (!usbThermalControl.enabled) {
+            releaseUsbThermalSlowChargeOverride()
+        }
+    }
+
+    private fun loadUsbThermalSlowChargePreference() {
+        usbThermalSlowChargeEnabled = ChargeSpeedPreferences.isUsbThermalSlowChargeEnabled(prefs)
+        if (!usbThermalSlowChargeEnabled) {
+            releaseUsbThermalSlowChargeOverride()
+        }
+    }
+
+    private fun releaseUsbThermalSlowChargeOverride() {
+        if (!usbThermalSlowChargeOverride) return
+        usbThermalSlowChargeOverride = false
+        applyChargeSpeed()
     }
 
     private fun loadJoystickPreferences(force: Boolean = false) {
@@ -550,13 +601,21 @@ class SystemControlService : Service() {
         )
     }
 
-    private fun applyChargeSpeed() {
+    private fun applyChargeSpeed(force: Boolean = false) {
+        val effectiveSlowCharging = FanRuntimePolicy.effectiveSlowChargingEnabled(
+            userSlowChargingEnabled = ChargeSpeedPreferences.isSlowChargingEnabled(prefs),
+            usbThermalSlowChargeOverride = usbThermalSlowChargeOverride,
+        )
+        if (!force && lastAppliedSlowChargeState == effectiveSlowCharging) return
         scope.launch {
-            ChargeSpeedController.setSlowChargingEnabled(
-                ChargeSpeedPreferences.isSlowChargingEnabled(prefs),
-            ).onFailure { error ->
-                Log.e(TAG, "Unable to apply charging speed", error)
-            }
+            ChargeSpeedController.setSlowChargingEnabled(effectiveSlowCharging)
+                .onSuccess { applied ->
+                    lastAppliedSlowChargeState = applied
+                }
+                .onFailure { error ->
+                    lastAppliedSlowChargeState = null
+                    Log.e(TAG, "Unable to apply charging speed", error)
+                }
             ChargeSpeedQuickSettingsTile.requestRefresh(applicationContext)
         }
     }
@@ -844,15 +903,24 @@ class SystemControlService : Service() {
     private fun startFanLoop() {
         fanJob?.cancel()
         fanJob = scope.launch(fanDispatcher) {
-            val health = FanSensorHealth()
-            val response = FanResponseController()
-            var appliedRevision = Long.MIN_VALUE
+            val appHealth = FanSensorHealth()
+            val usbHealth = FanSensorHealth()
+            val appResponse = FanResponseController()
+            val usbResponse = FanResponseController()
+            var appliedAppRevision = Long.MIN_VALUE
+            var appliedUsbRevision = Long.MIN_VALUE
             var activeSource = ActiveFanSource.NONE
             var thermal = ThermalSnapshot()
-            var lastFanSampleMs = 0L
-            var lastFanResponseMs = 0L
+            var lastAppSampleMs = 0L
+            var lastAppResponseMs = 0L
+            var lastUsbSampleMs = 0L
+            var lastUsbResponseMs = 0L
             var lastJoystickThermalSampleMs = 0L
+            var lastOwnershipCheckMs = android.os.SystemClock.elapsedRealtime()
             var belowApplicationStart = false
+            var belowUsbStart = false
+            var appOutputPercent: Double? = null
+            var usbOutputPercent: Double? = null
             var fanPercent = 0
             var currentFrequencies = emptyMap<Int, Int>()
             var lastFrequencyReadMs = 0L
@@ -896,17 +964,22 @@ class SystemControlService : Service() {
 
                 val profile = fanConfig.activeProfile
                 val usbControl = usbThermalControl
-                val selectedSource = FanRuntimePolicy.selectSource(
+                val sources = FanRuntimePolicy.resolveActiveSources(
                     applicationCurveEnabled = profile != null,
                     applicationSuspendedForScreenOff = fanSuspendedForScreenOff,
                     usbCurveEnabled = usbControl.enabled,
                     externalPowerConnected = lastChargingPowerConnected,
                 )
+                val selectedSource = sources.toSource()
                 if (waitingForSensor) {
-                    val available = when (selectedSource) {
-                        ActiveFanSource.APPLICATION -> ThermalSensorReader.read().controlTempC > 0
-                        ActiveFanSource.USB -> ThermalSensorReader.readUsb().usb != null
-                        ActiveFanSource.NONE -> true
+                    val available = when {
+                        sources.applicationActive && sources.usbActive -> {
+                            val probe = ThermalSensorReader.read()
+                            probe.controlTempC > 0 && probe.usb != null
+                        }
+                        sources.applicationActive -> ThermalSensorReader.read().controlTempC > 0
+                        sources.usbActive -> ThermalSensorReader.readUsb().usb != null
+                        else -> true
                     }
                     if (!available && reconcilePreviousOwnership) {
                         val restored = KernelFanThermalController.restore(fanJournal)
@@ -919,7 +992,9 @@ class SystemControlService : Service() {
                         continue
                     }
                     waitingForSensor = false
-                    appliedRevision = Long.MIN_VALUE
+                    appliedAppRevision = Long.MIN_VALUE
+                    appliedUsbRevision = Long.MIN_VALUE
+                    lastOwnershipCheckMs = now
                 }
                 if (!fanControlReady) {
                     if (
@@ -933,90 +1008,189 @@ class SystemControlService : Service() {
                     continue
                 }
 
-                val revision = when (selectedSource) {
-                    ActiveFanSource.APPLICATION -> applicationFanRevision
-                    ActiveFanSource.USB -> usbFanRevision
-                    ActiveFanSource.NONE -> 0L
+                if (sources.anyActive && (
+                        ownershipVerifyRequested ||
+                            now - lastOwnershipCheckMs >= FanRuntimePolicy.OWNERSHIP_VERIFY_INTERVAL_MS
+                        )
+                ) {
+                    ownershipVerifyRequested = false
+                    lastOwnershipCheckMs = now
+                    val disableProtection = prefs.getBoolean(
+                        Prefs.THERMAL_PROTECTION_DISABLED,
+                        BundledDefaultConfig.settingBoolean("thermalProtectionDisabled"),
+                    )
+                    if (!KernelFanThermalController.verifyOwnership(disableProtection)) {
+                        Log.w(TAG, "Kernel pwm-fan ownership drifted; re-acquiring")
+                        if (!acquireFan()) {
+                            delay(300L)
+                            continue
+                        }
+                    }
                 }
+
                 val sourceChanged = selectedSource != activeSource
                 if (sourceChanged) Log.i(TAG, "Fan source: $selectedSource")
-                val configChanged = revision != appliedRevision
-                val sampleInterval = FanRuntimePolicy.sampleIntervalMs(
-                    source = selectedSource,
-                    overlayVisible = overlayVisible,
-                    belowApplicationStart = belowApplicationStart,
-                    screenOffSettled = fanSuspendedForScreenOff,
-                )
-                val sampleDue = sourceChanged || configChanged ||
-                    now - lastFanSampleMs >= sampleInterval
-                var outputToApply: Double? = null
-                var sharedFullThermal: ThermalSnapshot? = null
 
-                if (selectedSource == ActiveFanSource.NONE) {
-                    health.reset()
-                    if (sourceChanged || configChanged) {
-                        thermal = ThermalSnapshot()
+                var sharedFullThermal: ThermalSnapshot? = null
+                var arbiterNeedsWrite = false
+                var resetCoolingStateBeforeWrite = sourceChanged
+                var handedBack = false
+
+                // 1. Application (CPU/GPU) curve path
+                if (!sources.applicationActive) {
+                    appHealth.reset()
+                    if (appOutputPercent != null || belowApplicationStart) {
+                        appOutputPercent = null
                         belowApplicationStart = false
-                        outputToApply = 0.0
+                        appliedAppRevision = Long.MIN_VALUE
+                        arbiterNeedsWrite = true
                     }
-                } else if (sampleDue) {
-                    thermal = when (selectedSource) {
-                        ActiveFanSource.APPLICATION -> ThermalSensorReader.read().also {
-                            sharedFullThermal = it
-                        }
-                        ActiveFanSource.USB -> ThermalSensorReader.readUsb()
-                        ActiveFanSource.NONE -> ThermalSnapshot()
-                    }
-                    val controlTemp = when (selectedSource) {
-                        ActiveFanSource.APPLICATION -> thermal.controlTempC
-                        ActiveFanSource.USB -> thermal.usb?.tempC ?: 0.0
-                        ActiveFanSource.NONE -> 0.0
-                    }
-                    val recovered = health.missing
-                    if (!health.observe(controlTemp, now)) {
-                        lastFanSampleMs = now
-                        belowApplicationStart = false
-                        ThermalSensorReader.invalidateDiscovery()
-                        reportFanControlFault("FC-E13")
-                        if (health.shouldHandBack(now)) {
-                            fanControlReady = false
-                            waitingForSensor = true
-                            reconcilePreviousOwnership = true
-                            val restored = KernelFanThermalController.restore(fanJournal)
-                            if (restored is KernelFanThermalController.ApplyResult.Fault) {
-                                reportFanControlFault(restored.code)
+                } else {
+                    val appPoints = profile?.points.orEmpty()
+                    val appConfigChanged =
+                        applicationFanRevision != appliedAppRevision || appOutputPercent == null
+                    val appInterval = FanRuntimePolicy.applicationSampleIntervalMs(
+                        overlayVisible = overlayVisible,
+                        belowApplicationStart = belowApplicationStart,
+                    )
+                    val appSampleDue = appConfigChanged || now - lastAppSampleMs >= appInterval
+                    if (appSampleDue) {
+                        val full = ThermalSensorReader.read()
+                        sharedFullThermal = full
+                        thermal = full
+                        val controlTemp = full.controlTempC
+                        val recovered = appHealth.missing
+                        if (!appHealth.observe(controlTemp, now)) {
+                            lastAppSampleMs = now
+                            belowApplicationStart = false
+                            ThermalSensorReader.invalidateDiscovery()
+                            reportFanControlFault("FC-E13")
+                            if (appHealth.shouldHandBack(now)) {
+                                handedBack = true
                             }
+                        } else {
+                            appOutputPercent = if (appConfigChanged || recovered) {
+                                resetCoolingStateBeforeWrite = resetCoolingStateBeforeWrite || appConfigChanged
+                                appResponse.resetImmediate(
+                                    controlTemp,
+                                    curvePercent(appPoints, controlTemp),
+                                    now,
+                                )
+                            } else {
+                                appResponse.update(controlTemp, now, appPoints)
+                            }
+                            belowApplicationStart = FanRuntimePolicy.isSafelyBelowStart(
+                                controlTemp,
+                                appPoints.minByOrNull { it.tempC }?.tempC,
+                            )
+                            lastAppSampleMs = now
+                            lastAppResponseMs = now
+                            appliedAppRevision = applicationFanRevision
+                            arbiterNeedsWrite = true
                         }
-                        delay(FanRuntimePolicy.NORMAL_SAMPLE_INTERVAL_MS)
-                        continue
+                    } else if (
+                        !appHealth.missing &&
+                        appResponse.isRamping(now) &&
+                        now - lastAppResponseMs >= FanRuntimePolicy.responseIntervalMs(overlayVisible)
+                    ) {
+                        appOutputPercent = appResponse.currentLevel(now)
+                        lastAppResponseMs = now
+                        arbiterNeedsWrite = true
                     }
-                    val points = when (selectedSource) {
-                        ActiveFanSource.APPLICATION -> profile?.points.orEmpty()
-                        ActiveFanSource.USB -> usbControl.profile.points
-                        ActiveFanSource.NONE -> emptyList()
-                    }
-                    outputToApply = if (sourceChanged || configChanged || recovered) {
-                        response.resetImmediate(
-                            controlTemp,
-                            curvePercent(points, controlTemp),
-                            now,
-                        )
+                }
+
+                // 2. USB thermal curve path (runs independently whenever enabled & charging)
+                if (!handedBack) {
+                    if (!sources.usbActive) {
+                        usbHealth.reset()
+                        releaseUsbThermalSlowChargeOverride()
+                        if (usbOutputPercent != null || belowUsbStart) {
+                            usbOutputPercent = null
+                            belowUsbStart = false
+                            appliedUsbRevision = Long.MIN_VALUE
+                            arbiterNeedsWrite = true
+                        }
                     } else {
-                        response.update(controlTemp, now) { temp -> curvePercent(points, temp) }
-                    }
-                    belowApplicationStart = selectedSource == ActiveFanSource.APPLICATION &&
-                        FanRuntimePolicy.isSafelyBelowStart(
-                            controlTemp,
-                            points.minByOrNull { it.tempC }?.tempC,
+                        val usbPoints = usbControl.profile.points
+                        val usbConfigChanged =
+                            usbFanRevision != appliedUsbRevision || usbOutputPercent == null
+                        val usbInterval = FanRuntimePolicy.usbSampleIntervalMs(
+                            screenOffSettled = fanSuspendedForScreenOff,
+                            batteryFull = lastBatteryFull,
+                            belowUsbStart = belowUsbStart,
                         )
-                    lastFanSampleMs = now
-                    lastFanResponseMs = now
-                } else if (
-                    !health.missing && response.isRamping(now) &&
-                    now - lastFanResponseMs >= FanRuntimePolicy.responseIntervalMs(overlayVisible)
-                ) {
-                    outputToApply = response.currentLevel(now)
-                    lastFanResponseMs = now
+                        val usbSampleDue = usbConfigChanged || now - lastUsbSampleMs >= usbInterval
+                        if (usbSampleDue) {
+                            val usbSnapshot = sharedFullThermal ?: ThermalSensorReader.readUsb()
+                            if (!sources.applicationActive) {
+                                thermal = usbSnapshot
+                            }
+                            val usbTemp = usbSnapshot.usb?.tempC ?: 0.0
+                            val recovered = usbHealth.missing
+                            if (!usbHealth.observe(usbTemp, now)) {
+                                lastUsbSampleMs = now
+                                belowUsbStart = false
+                                ThermalSensorReader.invalidateDiscovery()
+                                reportFanControlFault("FC-E13")
+                                if (usbHealth.shouldHandBack(now)) {
+                                    handedBack = true
+                                }
+                            } else {
+                                val nextSlowChargeOverride = FanRuntimePolicy.resolveUsbSlowChargeOverride(
+                                    featureEnabled = usbControl.enabled && usbThermalSlowChargeEnabled,
+                                    externalPowerConnected = lastChargingPowerConnected,
+                                    usbTempC = usbTemp,
+                                    currentlyOverridden = usbThermalSlowChargeOverride,
+                                )
+                                if (nextSlowChargeOverride != usbThermalSlowChargeOverride) {
+                                    usbThermalSlowChargeOverride = nextSlowChargeOverride
+                                    Log.i(
+                                        TAG,
+                                        "USB thermal slow-charge override: $nextSlowChargeOverride (usb=${"%.1f".format(usbTemp)}°C)",
+                                    )
+                                    applyChargeSpeed()
+                                }
+                                usbOutputPercent = if (usbConfigChanged || recovered) {
+                                    resetCoolingStateBeforeWrite = resetCoolingStateBeforeWrite || usbConfigChanged
+                                    usbResponse.resetImmediate(
+                                        usbTemp,
+                                        curvePercent(usbPoints, usbTemp),
+                                        now,
+                                    )
+                                } else {
+                                    usbResponse.update(usbTemp, now, usbPoints)
+                                }
+                                belowUsbStart = FanRuntimePolicy.isSafelyBelowStart(
+                                    usbTemp,
+                                    usbPoints.minByOrNull { it.tempC }?.tempC,
+                                )
+                                lastUsbSampleMs = now
+                                lastUsbResponseMs = now
+                                appliedUsbRevision = usbFanRevision
+                                arbiterNeedsWrite = true
+                            }
+                        } else if (
+                            !usbHealth.missing &&
+                            usbResponse.isRamping(now) &&
+                            now - lastUsbResponseMs >= FanRuntimePolicy.responseIntervalMs(overlayVisible)
+                        ) {
+                            usbOutputPercent = usbResponse.currentLevel(now)
+                            lastUsbResponseMs = now
+                            arbiterNeedsWrite = true
+                        }
+                    }
+                }
+
+                if (handedBack) {
+                    fanControlReady = false
+                    waitingForSensor = true
+                    reconcilePreviousOwnership = true
+                    val restored = KernelFanThermalController.restore(fanJournal)
+                    if (restored is KernelFanThermalController.ApplyResult.Fault) {
+                        reportFanControlFault(restored.code)
+                    }
+                    delay(FanRuntimePolicy.NORMAL_SAMPLE_INTERVAL_MS)
+                    continue
                 }
 
                 if (joystickEffects.requiresThermalSampling) {
@@ -1033,8 +1207,22 @@ class SystemControlService : Service() {
                     }
                 }
 
+                // 3. Combined output arbitration: max(application, usb)
+                val outputToApply: Double? = if (!sources.anyActive) {
+                    if (sourceChanged || arbiterNeedsWrite) {
+                        thermal = ThermalSnapshot()
+                        0.0
+                    } else {
+                        null
+                    }
+                } else if (arbiterNeedsWrite || sourceChanged) {
+                    FanRuntimePolicy.combineOutputs(appOutputPercent, usbOutputPercent)
+                } else {
+                    null
+                }
+
                 if (outputToApply != null) {
-                    val write = if (sourceChanged || configChanged) {
+                    val write = if (resetCoolingStateBeforeWrite) {
                         FanController.switchCurveAndWritePercent(outputToApply).also { switched ->
                             if (!switched.coolingStateReset) {
                                 Log.w(TAG, "Unable to reset stale pwm-fan cooling state")
@@ -1046,7 +1234,9 @@ class SystemControlService : Service() {
                     when (write) {
                         is FanController.WriteResult.Success -> {
                             fanPercent = write.percent
-                            clearFanControlFault()
+                            if (!appHealth.missing && !usbHealth.missing) {
+                                clearFanControlFault()
+                            }
                         }
                         is FanController.WriteResult.Fault -> reportFanControlFault(write.code)
                     }
@@ -1057,13 +1247,11 @@ class SystemControlService : Service() {
                 TelemetryRepository.updateThermal(
                     thermal = thermal,
                     fanPercent = fanPercent,
-                    fanAdjustEnabled = selectedSource == ActiveFanSource.APPLICATION &&
-                        thermal.controlTempC > 0.0,
+                    fanAdjustEnabled = sources.applicationActive && thermal.controlTempC > 0.0,
                     activeCurveName = profileName,
                     activeCurvePoints = profilePoints,
                 )
                 activeSource = selectedSource
-                appliedRevision = revision
                 delay(300L)
             }
         }
@@ -1259,6 +1447,7 @@ class SystemControlService : Service() {
         screenOffJob = null
         screenOffStartedAtMs = null
         screenOffGeneration++
+        ownershipVerifyRequested = true
         releaseScreenOffWakeLock()
         scope.launch(fanDispatcher) {
             fanLifecycleMutex.withLock {

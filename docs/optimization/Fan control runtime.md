@@ -2,16 +2,28 @@
 
 ## Ownership model
 
-RetroControl has two curve inputs and selects exactly one eligible source:
+RetroControl evaluates two independent curve paths and arbitrates their outputs:
 
-1. The active application fan curve, driven by CPU/GPU temperature, has priority
-   while the device is interactive.
-2. The USB thermal curve, driven by USB temperature, is selected only when the
-   application curve cannot run and external power is connected.
+1. The active application fan curve, driven by CPU/GPU hotspot temperature, runs
+   while the device is interactive and an application curve is enabled.
+2. The USB thermal curve, driven by `usb-therm`, runs independently whenever USB
+   thermal control is enabled and external power is connected (both while
+   interactive and during screen-off charging).
 
-`KernelFanThermalController` discovers CPU, GPU, and USB thermal trips whose cooling device type is `pwm-fan`. It stores original trip temperatures, temporarily disables each affected zone, raises the fan-bound trips to 125°C, and restores the intended zone mode. CPU/GPU zones normally remain enabled so unrelated throttling and protection continue to work; USB zones are disabled because RetroControl owns their fan policy. A user option can disable broader CPU/GPU thermal protection, but that is separate from fan ownership.
+When both paths are eligible, RetroControl evaluates each with its own sampling
+timer, `FanResponseController`, and `FanSensorHealth`, then applies
+`max(applicationOutput, usbOutput)`.
 
-On the RP6 verified on 2026-08-20, the relevant fan trips were at 125°C and the USB fan zone was disabled. The kernel therefore should not overwrite the application-owned fan state during normal operation. Rewriting an unchanged PWM every 300 ms is not needed as the primary ownership mechanism on this configuration.
+`KernelFanThermalController` discovers every thermal trip across all
+`/sys/class/thermal/thermal_zone*` nodes whose cooling device type is `pwm-fan`.
+It stores original trip temperatures, temporarily disables each affected zone,
+raises the fan-bound trips to 125°C, and restores the intended zone mode.
+Non-USB zones remain enabled by default so unrelated throttling and protection
+continue to work; USB zones are disabled because RetroControl owns their fan
+policy. A user option can disable broader CPU/GPU thermal protection, but that
+is separate from fan ownership. Ownership is lightly verified on unlock, power
+connection, and periodically while active, re-acquiring automatically if drift
+is detected.
 
 ## Temperature input
 
@@ -19,40 +31,48 @@ Thermal-zone discovery is dynamic and cached. Zone `type` values are classified 
 
 The application curve uses the hotter of:
 
-- Average temperature of all discovered CPU readings.
-- Average temperature of all discovered GPU readings.
+- Hotspot average (top 2 hottest sensors) of discovered CPU readings.
+- Hotspot average (top 2 hottest sensors) of discovered GPU readings.
 
-It does not use the hottest individual sensor. The USB curve uses the first classified USB reading. On the verified device this ordering makes `usb-therm` the likely USB control input, while a second `usb` zone also exists.
+Using the top-2 hotspot average prevents a single heavily loaded prime core from
+being diluted by cooler cores, while the sliding median filter rejects transient
+spikes. The USB curve and telemetry display both use the same explicit USB
+sensor selector (`usb-therm` preferred, then `usb-*`, then first USB reading).
 
 Current application temperature sampling interval is **1 second** during ordinary
 interactive use, **500 ms** while the telemetry overlay is visible, and **3
 seconds** for the safe below-curve recheck. USB thermal sampling is **2 seconds**
-while it is the selected interactive fallback and **1 second** during screen-off
-charging. Five seconds after screen-off, no thermal sensor is sampled if external
-power is disconnected.
+while interactive and charging, **1 second** during active screen-off charging,
+and **8 seconds** during screen-off when the battery is full and USB temperature
+is safely below its curve start point. Five seconds after screen-off, no thermal
+sensor is sampled if external power is disconnected.
 
 ## Curve and response algorithm
 
-Fan curves use linear interpolation between temperature/output points. Temperatures below the first point produce 0%. The final point's output is held above the final temperature.
+Fan curves use linear interpolation between temperature/output points, with a
+default **4°C start/stop hysteresis** once spinning (below the first curve point,
+the fan holds the first point's output until cooling to `firstPoint - 4°C`,
+then stops). The final point's output is held above the final temperature.
 
 The application and USB paths each have their own `FanResponseController` with:
 
-- A 3-second sample window.
+- A 3-second sliding time window (evicting stale samples without batch-clearing).
 - Median filtering over samples in that window.
-- A 3-percentage-point output deadband.
-- A 5-second linear output ramp.
+- A 3-percentage-point output deadband (always bypassed when crossing 0%).
+- Asymmetric linear ramping: **2-second** ramp-up and **5-second** ramp-down.
 - Immediate reset when the selected configuration changes.
 
-The controller is evaluated by the 300 ms main loop while fan control is active.
-Ramp output is reevaluated every 500 ms normally or 300 ms while the overlay is
-visible. The filter is based on elapsed time, not a fixed number of samples.
+## USB overheat slow-charging linkage
+
+An optional setting (`usbThermalSlowChargeEnabled`, off by default) monitors
+`usb-therm` while USB thermal control is enabled and external power is connected.
+If `usb-therm` reaches **55°C**, RetroControl temporarily enables slow charging
+via `ChargeSpeedController`, restoring normal charging once `usb-therm` cools to
+**48°C** or below (or immediately on unplug / setting disable / service stop).
+If the user has manually enabled slow charging, manual slow charging is always
+preserved.
 
 ## Output path and write rate
-
-The service selects one eligible source: the application curve has priority while
-interactive; USB thermal takes over when the application curve is suspended or
-unavailable and external power is connected. `FanController.writePercent` caches
-the last verified physical output and skips unchanged writes.
 
 Preferred output discovery searches root-visible hwmon devices for names matching a PWM fan and writes:
 
@@ -60,13 +80,18 @@ Preferred output discovery searches root-visible hwmon devices for names matchin
 /sys/class/hwmon/hwmon*/pwm1
 ```
 
-The 0–100% output is converted to `0..255`. If no PWM node is found or the write fails, the fallback writes a quantized `0..max_state` value to:
+The 0–100% output is mapped to `0..255` with a minimum reliable non-zero PWM
+floor (`38/255`) so low non-zero curves do not stall the blower. If no PWM node
+is found or the write fails, the fallback writes a quantized `0..max_state`
+value to:
 
 ```text
 /sys/class/thermal/cooling_device*/cur_state
 ```
 
-Each changed output is issued through a libsu command and verified by readback.
+`FanController.writePercent` caches the last verified physical output and skips
+unchanged writes. Each changed output is issued through a libsu command and
+verified by readback.
 
 ## Screen-off behavior
 
