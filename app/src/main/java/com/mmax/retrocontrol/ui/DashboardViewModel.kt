@@ -122,7 +122,16 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     )
     val state: StateFlow<DashboardState> = mutableState.asStateFlow()
 
-    private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+    private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == Prefs.JOYSTICK_PROFILE_CATALOG) {
+            val updated = JoystickProfilePreferences.load(prefs)
+            val currentIds = mutableState.value.joystickProfiles.profiles.map { it.id }
+            val updatedIds = updated.profiles.map { it.id }
+            if (currentIds == updatedIds) {
+                mutableState.update { it.copy(joystickProfiles = updated) }
+                return@OnSharedPreferenceChangeListener
+            }
+        }
         loadPreferences()
     }
 
@@ -523,9 +532,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setJoystickBrightness(profileId: String, brightness: Int) {
-        JoystickProfilePreferences.setBrightness(prefs, profileId, brightness)
-        loadPreferences()
-        SystemControlService.startOrUpdate(getApplication())
+        val normalized = brightness.coerceIn(0, 255)
+        if (mutableState.value.joystickProfiles.profile(profileId)?.brightness == normalized) {
+            return
+        }
+        val updated = JoystickProfilePreferences.setBrightness(prefs, profileId, normalized)
+        mutableState.update { it.copy(joystickProfiles = updated) }
+        SystemControlService.ensureJoystickUpdated(getApplication())
     }
 
     fun deleteJoystickProfile(profileId: String) {

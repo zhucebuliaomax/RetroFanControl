@@ -25,12 +25,35 @@ import java.util.Random
 import kotlin.math.abs
 import kotlin.math.sin
 
+internal fun isBrightnessOnlyUpdate(
+    previous: JoystickProfile?,
+    next: JoystickProfile?,
+    force: Boolean,
+): Boolean {
+    if (force || previous == null || next == null) return false
+    return previous.mode == next.mode &&
+        previous.mode != JoystickRgbMode.OFF &&
+        previous.red == next.red &&
+        previous.green == next.green &&
+        previous.blue == next.blue &&
+        previous.brightness != next.brightness
+}
+
 /** Owns the currently resolved joystick effect inside RetroControl's service scope. */
 class JoystickEffectEngine(
     private val context: Context,
     private val scope: CoroutineScope,
 ) {
+    private data class BrightnessWriteTarget(
+        val brightness: Int,
+        val sessionToken: Long,
+        val staticColor: Triple<Int, Int, Int>? = null,
+    )
+
     private var effectJob: Job? = null
+    private val pendingBrightnessLock = Any()
+    private var pendingBrightnessTarget: BrightnessWriteTarget? = null
+    private var brightnessWriteJob: Job? = null
     @Volatile
     private var activeProfile: JoystickProfile? = null
     private var activeSignature: JoystickProfile? = null
@@ -53,11 +76,36 @@ class JoystickEffectEngine(
         ) {
             activeSignature = profile
             if (profile.brightness != previousProfile.brightness) {
-                scope.launch { JoystickRgbController.setBrightness(profile.brightness) }
+                scheduleBrightnessWrite(profile.brightness)
             }
             return
         }
         if (!force && profile == activeSignature) return
+        if (!suspended && isBrightnessOnlyUpdate(previousProfile, profile, force)) {
+            val targetProfile = profile!!
+            if (targetProfile.mode != JoystickRgbMode.AMBILIGHT) {
+                activeSignature = targetProfile
+                when (targetProfile.mode) {
+                    JoystickRgbMode.STATIC -> scheduleBrightnessWrite(
+                        brightness = targetProfile.brightness,
+                        staticColor = Triple(
+                            targetProfile.red,
+                            targetProfile.green,
+                            targetProfile.blue,
+                        ),
+                    )
+                    JoystickRgbMode.BATTERY,
+                    JoystickRgbMode.THERMAL -> scheduleBrightnessWrite(targetProfile.brightness)
+                    else -> {
+                        if (effectJob?.isActive != true) {
+                            stopEffect()
+                            start(targetProfile)
+                        }
+                    }
+                }
+                return
+            }
+        }
         activeSignature = profile
         stopEffect()
         if (force) JoystickRgbController.invalidate()
@@ -86,7 +134,10 @@ class JoystickEffectEngine(
         val profile = activeProfile
         if (!suspended && profile?.mode == JoystickRgbMode.BATTERY) {
             scope.launch {
-                if (!suspended && activeProfile == profile) applyBatteryColor(profile, percent)
+                val current = activeProfile
+                if (!suspended && current?.mode == JoystickRgbMode.BATTERY) {
+                    applyBatteryColor(current, percent)
+                }
             }
         }
     }
@@ -98,9 +149,10 @@ class JoystickEffectEngine(
         val profile = activeProfile
         if (!suspended && profile?.mode == JoystickRgbMode.THERMAL && snapshot.controlTempC > 0.0) {
             scope.launch {
-                if (!suspended && activeProfile == profile) {
+                val current = activeProfile
+                if (!suspended && current?.mode == JoystickRgbMode.THERMAL) {
                     val (red, green, blue) = thermalColor(snapshot.controlTempC.toInt())
-                    JoystickRgbController.setAll(red, green, blue, profile.brightness)
+                    JoystickRgbController.setAll(red, green, blue, current.brightness)
                 }
             }
         }
@@ -127,6 +179,11 @@ class JoystickEffectEngine(
 
     private fun stopEffect() {
         JoystickRgbController.newSession()
+        synchronized(pendingBrightnessLock) {
+            pendingBrightnessTarget = null
+            brightnessWriteJob?.cancel()
+            brightnessWriteJob = null
+        }
         effectJob?.cancel()
         effectJob = null
         val consumedProjectionToken = projection != null || virtualDisplay != null
@@ -141,6 +198,51 @@ class JoystickEffectEngine(
         ambilightThread = null
         mediaProjectionActive = false
         if (consumedProjectionToken) projectionIntent = null
+    }
+
+    private fun currentBrightness(fallback: JoystickProfile): Int =
+        activeProfile?.brightness ?: fallback.brightness
+
+    private fun scheduleBrightnessWrite(
+        brightness: Int,
+        staticColor: Triple<Int, Int, Int>? = null,
+    ) {
+        val target = BrightnessWriteTarget(
+            brightness = brightness,
+            sessionToken = JoystickRgbController.currentSession(),
+            staticColor = staticColor,
+        )
+        synchronized(pendingBrightnessLock) {
+            pendingBrightnessTarget = target
+            if (brightnessWriteJob?.isActive == true) return
+            brightnessWriteJob = scope.launch {
+                while (isActive) {
+                    val next = synchronized(pendingBrightnessLock) {
+                        val current = pendingBrightnessTarget
+                        pendingBrightnessTarget = null
+                        current
+                    } ?: break
+                    if (suspended || next.sessionToken != JoystickRgbController.currentSession()) {
+                        break
+                    }
+                    val color = next.staticColor
+                    if (color != null) {
+                        JoystickRgbController.setAll(
+                            color.first,
+                            color.second,
+                            color.third,
+                            next.brightness,
+                            sessionToken = next.sessionToken,
+                        )
+                    } else {
+                        JoystickRgbController.setBrightness(
+                            next.brightness,
+                            sessionToken = next.sessionToken,
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun start(profile: JoystickProfile) {
@@ -173,9 +275,10 @@ class JoystickEffectEngine(
             var nextFrameAt = SystemClock.elapsedRealtime()
             val phases = listOf(0f, 270f, 180f, 90f, 180f, 90f, 0f, 270f)
             while (isActive) {
+                val brightness = currentBrightness(profile)
                 val states = JoystickRgbController.ledPaths.mapIndexed { index, path ->
                     val (red, green, blue) = hsvToRgb((hue + phases[index]) % 360f)
-                    path to ledState(red, green, blue, profile.brightness)
+                    path to ledState(red, green, blue, brightness)
                 }.toMap()
                 JoystickRgbController.applyFrame(states)
                 hue = (hue - RAINBOW_DEGREES_PER_FRAME + 360f) % 360f
@@ -199,7 +302,7 @@ class JoystickEffectEngine(
                     profile.red,
                     profile.green,
                     profile.blue,
-                    (profile.brightness * progress).toInt(),
+                    (currentBrightness(profile) * progress).toInt(),
                 )
                 progress += increment
                 if (progress >= 1f) {
@@ -219,7 +322,7 @@ class JoystickEffectEngine(
         effectJob = scope.launch {
             val manager = context.getSystemService(android.os.BatteryManager::class.java)
             applyBatteryColor(
-                profile,
+                activeProfile ?: profile,
                 manager.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY),
             )
         }
@@ -236,9 +339,10 @@ class JoystickEffectEngine(
         effectJob = scope.launch {
             var hue = 0f
             while (isActive) {
+                val brightness = currentBrightness(profile)
                 val states = sequentialPaths.mapIndexed { index, path ->
                     val (red, green, blue) = hsvToRgb((hue + index * 45f) % 360f)
-                    path to ledState(red, green, blue, profile.brightness)
+                    path to ledState(red, green, blue, brightness)
                 }.toMap()
                 JoystickRgbController.applyFrame(states)
                 hue = (hue + 3f) % 360f
@@ -252,7 +356,7 @@ class JoystickEffectEngine(
             var hue = 0f
             while (isActive) {
                 val (red, green, blue) = hsvToRgb(hue)
-                JoystickRgbController.setAll(red, green, blue, profile.brightness)
+                JoystickRgbController.setAll(red, green, blue, currentBrightness(profile))
                 hue = (hue + 1f) % 360f
                 delay(120L)
             }
@@ -263,13 +367,14 @@ class JoystickEffectEngine(
         effectJob = scope.launch {
             var head = 0
             while (isActive) {
+                val baseBrightness = currentBrightness(profile)
                 val states = sequentialPaths.mapIndexed { index, path ->
                     val distance = (head - index + sequentialPaths.size) % sequentialPaths.size
                     val brightness = when (distance) {
-                        0 -> profile.brightness
-                        1 -> (profile.brightness * 0.6f).toInt()
-                        2 -> (profile.brightness * 0.3f).toInt()
-                        3 -> (profile.brightness * 0.1f).toInt()
+                        0 -> baseBrightness
+                        1 -> (baseBrightness * 0.6f).toInt()
+                        2 -> (baseBrightness * 0.3f).toInt()
+                        3 -> (baseBrightness * 0.1f).toInt()
                         else -> 0
                     }
                     path to ledState(profile.red, profile.green, profile.blue, brightness)
@@ -285,12 +390,13 @@ class JoystickEffectEngine(
         effectJob = scope.launch {
             val random = Random()
             while (isActive) {
+                val baseBrightness = currentBrightness(profile)
                 val states = JoystickRgbController.ledPaths.associateWith {
                     ledState(
                         200 + random.nextInt(56),
                         random.nextInt(120),
                         random.nextInt(20),
-                        (profile.brightness * (0.4f + random.nextFloat() * 0.6f)).toInt(),
+                        (baseBrightness * (0.4f + random.nextFloat() * 0.6f)).toInt(),
                     )
                 }
                 JoystickRgbController.applyFrame(states)
@@ -303,12 +409,13 @@ class JoystickEffectEngine(
         effectJob = scope.launch {
             var time = 0f
             while (isActive) {
+                val baseBrightness = currentBrightness(profile)
                 val states = JoystickRgbController.ledPaths.mapIndexed { index, path ->
                     val phase = time + index * 0.8f
                     val hue = 120f + 120f * sin(phase.toDouble()).toFloat()
                     val (red, green, blue) = hsvToRgb(hue.coerceIn(0f, 359f), 0.8f)
                     val brightness = (
-                        profile.brightness *
+                        baseBrightness *
                             (0.5f + 0.5f * sin((phase * 0.7f).toDouble()).toFloat())
                         ).toInt()
                     path to ledState(red, green, blue, brightness)
@@ -324,13 +431,14 @@ class JoystickEffectEngine(
         effectJob = scope.launch {
             var time = 0f
             while (isActive) {
+                val baseBrightness = currentBrightness(profile)
                 val states = JoystickRgbController.ledPaths.mapIndexed { index, path ->
                     val wave = sin((time + index * 0.9f).toDouble()).toFloat()
                     path to ledState(
                         0,
                         (80 + 80 * wave).toInt(),
                         (180 + 75 * wave).toInt(),
-                        (profile.brightness * (0.3f + 0.7f * ((wave + 1f) / 2f))).toInt(),
+                        (baseBrightness * (0.3f + 0.7f * ((wave + 1f) / 2f))).toInt(),
                     )
                 }.toMap()
                 JoystickRgbController.applyFrame(states)
@@ -344,15 +452,16 @@ class JoystickEffectEngine(
         effectJob = scope.launch {
             val random = Random()
             while (isActive) {
+                val baseBrightness = currentBrightness(profile)
                 val states = sequentialPaths.associateWith {
                     val twinkle = random.nextFloat()
                     if (twinkle > 0.6f) {
                         val (red, green, blue) = hsvToRgb(random.nextFloat() * 360f, 0.2f)
-                        ledState(red, green, blue, profile.brightness)
+                        ledState(red, green, blue, baseBrightness)
                     } else {
                         ledState(
                             200, 200, 255,
-                            (profile.brightness * twinkle * 0.3f).toInt(),
+                            (baseBrightness * twinkle * 0.3f).toInt(),
                         )
                     }
                 }

@@ -52,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -59,6 +60,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +82,9 @@ import com.mmax.retrocontrol.designsystem.SecondaryMenuList
 import com.mmax.retrocontrol.designsystem.SecondaryMenuListItem
 import com.mmax.retrocontrol.designsystem.SettingsListDialog
 import com.mmax.retrocontrol.designsystem.bringIntoViewOnFocus
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 enum class JoystickRgbMode(
@@ -254,6 +260,7 @@ fun JoystickProfileEditorDialog(
                         modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
                     )
                     BrightnessSetting(
+                        profileId = profile.id,
                         brightness = profile.brightness,
                         enabled = profile.mode != JoystickRgbMode.OFF,
                         onBrightnessSelected = onBrightnessSelected,
@@ -399,13 +406,91 @@ private fun ColorPresetSetting(
 
 @Composable
 private fun BrightnessSetting(
+    profileId: String,
     brightness: Int,
     enabled: Boolean,
     onBrightnessSelected: (Int) -> Unit,
 ) {
-    var sliderNode by remember { mutableIntStateOf(nodeForBrightness(brightness)) }
-    var lastPreviewAt by remember { mutableStateOf(0L) }
-    LaunchedEffect(brightness) { sliderNode = nodeForBrightness(brightness) }
+    val latestOnBrightnessSelected by rememberUpdatedState(onBrightnessSelected)
+    val coroutineScope = rememberCoroutineScope()
+    val initialNode = remember(profileId) { nodeForBrightness(brightness) }
+    var sliderNode by remember(profileId) { mutableIntStateOf(initialNode) }
+    var isInteracting by remember(profileId) { mutableStateOf(false) }
+    val throttle = remember(profileId) {
+        JoystickBrightnessThrottle(
+            initialBrightness = brightnessForNode(initialNode),
+            minIntervalMs = BRIGHTNESS_SAFE_INTERVAL_MS,
+        )
+    }
+    var deferredDispatchJob by remember(profileId) { mutableStateOf<Job?>(null) }
+
+    fun cancelDeferredDispatch() {
+        deferredDispatchJob?.cancel()
+        deferredDispatchJob = null
+    }
+
+    fun scheduleTrailingDispatch(delayMs: Long) {
+        if (deferredDispatchJob?.isActive == true) return
+        var job: Job? = null
+        job = coroutineScope.launch {
+            try {
+                var waitMs = delayMs
+                while (waitMs > 0L) {
+                    delay(waitMs)
+                    when (val decision = throttle.onIntervalElapsed(SystemClock.elapsedRealtime())) {
+                        is JoystickBrightnessThrottle.Decision.EmitNow -> {
+                            latestOnBrightnessSelected(decision.brightness)
+                            waitMs = 0L
+                        }
+                        is JoystickBrightnessThrottle.Decision.Defer -> {
+                            waitMs = decision.delayMs
+                        }
+                        JoystickBrightnessThrottle.Decision.None -> {
+                            waitMs = 0L
+                        }
+                    }
+                }
+            } finally {
+                if (deferredDispatchJob === job) {
+                    deferredDispatchJob = null
+                }
+            }
+        }
+        deferredDispatchJob = job
+    }
+
+    fun requestBrightness(targetBrightness: Int) {
+        when (val decision = throttle.onTargetChanged(targetBrightness, SystemClock.elapsedRealtime())) {
+            is JoystickBrightnessThrottle.Decision.EmitNow -> {
+                cancelDeferredDispatch()
+                latestOnBrightnessSelected(decision.brightness)
+            }
+            is JoystickBrightnessThrottle.Decision.Defer -> {
+                scheduleTrailingDispatch(decision.delayMs)
+            }
+            JoystickBrightnessThrottle.Decision.None -> {
+                cancelDeferredDispatch()
+            }
+        }
+    }
+
+    LaunchedEffect(profileId, brightness) {
+        if (!isInteracting && !throttle.hasPending) {
+            val externalNode = nodeForBrightness(brightness)
+            sliderNode = externalNode
+            throttle.syncExternal(brightnessForNode(externalNode))
+        }
+    }
+
+    DisposableEffect(profileId) {
+        onDispose {
+            cancelDeferredDispatch()
+            throttle.flushPending(SystemClock.elapsedRealtime())?.let { pending ->
+                latestOnBrightnessSelected(pending)
+            }
+        }
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.48f),
         shape = ListItemDefaults.segmentedShapes(index = 1, count = 3).shape,
@@ -417,18 +502,16 @@ private fun BrightnessSetting(
             Slider(
                 value = sliderNode.toFloat(),
                 onValueChange = { value ->
+                    isInteracting = true
                     val node = value.roundToInt().coerceIn(0, BRIGHTNESS_NODE_COUNT - 1)
                     if (node != sliderNode) {
                         sliderNode = node
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastPreviewAt >= LED_PREVIEW_INTERVAL_MS) {
-                            lastPreviewAt = now
-                            onBrightnessSelected(brightnessForNode(node))
-                        }
+                        requestBrightness(brightnessForNode(node))
                     }
                 },
                 onValueChangeFinished = {
-                    onBrightnessSelected(brightnessForNode(sliderNode))
+                    isInteracting = false
+                    requestBrightness(brightnessForNode(sliderNode))
                 },
                 enabled = enabled,
                 valueRange = 0f..(BRIGHTNESS_NODE_COUNT - 1).toFloat(),
@@ -648,6 +731,8 @@ private val BRIGHTNESS_LEVELS = intArrayOf(
 )
 private val BRIGHTNESS_NODE_COUNT = BRIGHTNESS_LEVELS.size
 private const val LED_PREVIEW_INTERVAL_MS = 50L
+private const val BRIGHTNESS_SAFE_INTERVAL_MS =
+    JoystickBrightnessThrottle.DEFAULT_SAFE_INTERVAL_MS
 
 private fun brightnessForNode(node: Int): Int =
     BRIGHTNESS_LEVELS[node.coerceIn(BRIGHTNESS_LEVELS.indices)]

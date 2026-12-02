@@ -115,16 +115,31 @@ object JoystickRgbController {
     }
 
     @Synchronized
-    fun setAll(red: Int, green: Int, blue: Int, brightness: Int, force: Boolean = false): Boolean {
+    fun setAll(
+        red: Int,
+        green: Int,
+        blue: Int,
+        brightness: Int,
+        force: Boolean = false,
+        sessionToken: Long? = null,
+    ): Boolean {
+        if (sessionToken != null && sessionToken != session) return false
         val state = JoystickLedUpdate(red, green, blue, brightness)
         return applyUpdates(ledPaths.associateWith { state }, force)
     }
 
     @Synchronized
-    fun setBrightness(brightness: Int, force: Boolean = false): Boolean = applyUpdates(
-        ledPaths.associateWith { JoystickLedUpdate(brightness = brightness) },
-        force,
-    )
+    fun setBrightness(
+        brightness: Int,
+        force: Boolean = false,
+        sessionToken: Long? = null,
+    ): Boolean {
+        if (sessionToken != null && sessionToken != session) return false
+        return applyUpdates(
+            ledPaths.associateWith { JoystickLedUpdate(brightness = brightness) },
+            force,
+        )
+    }
 
     fun turnOff(force: Boolean = false): Boolean = setBrightness(0, force)
 

@@ -103,6 +103,7 @@ class SystemControlService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val JOYSTICK_THERMAL_SAMPLE_INTERVAL_MS = 2_000L
         const val ACTION_UPDATE = "com.mmax.retrocontrol.UPDATE"
+        private const val ACTION_UPDATE_JOYSTICK = "com.mmax.retrocontrol.UPDATE_JOYSTICK"
         const val ACTION_SET_PROJECTION_INTENT =
             "com.mmax.retrocontrol.SET_PROJECTION_INTENT"
         private const val ACTION_PREVIEW_JOYSTICK_PROFILE =
@@ -116,10 +117,19 @@ class SystemControlService : Service() {
         const val EXTRA_PROJECTION_INTENT = "projection_intent"
         private const val EXTRA_JOYSTICK_PROFILE_ID = "joystick_profile_id"
         private const val EXTRA_FAN_PROFILE_ID = "fan_profile_id"
+        @Volatile
+        private var isRunning = false
 
         fun startOrUpdate(context: Context) {
             context.startForegroundService(
                 Intent(context, SystemControlService::class.java).setAction(ACTION_UPDATE)
+            )
+        }
+
+        fun ensureJoystickUpdated(context: Context) {
+            if (isRunning) return
+            context.startForegroundService(
+                Intent(context, SystemControlService::class.java).setAction(ACTION_UPDATE_JOYSTICK)
             )
         }
 
@@ -223,6 +233,9 @@ class SystemControlService : Service() {
 
     @Volatile
     private var joystickProfile: JoystickProfile? = null
+
+    @Volatile
+    private var lastJoystickTileSummary: List<Pair<String, String>> = emptyList()
 
     @Volatile
     private var previewJoystickProfileId: String? = null
@@ -371,8 +384,12 @@ class SystemControlService : Service() {
                 PerformanceQuickSettingsTile.requestRefresh(applicationContext)
             }
             Prefs.JOYSTICK_PROFILE_CATALOG -> {
-                loadJoystickPreferences()
-                JoystickQuickSettingsTile.requestRefresh(applicationContext)
+                val catalog = loadJoystickPreferences()
+                val summary = catalog.profiles.map { it.id to it.name }
+                if (summary != lastJoystickTileSummary) {
+                    lastJoystickTileSummary = summary
+                    JoystickQuickSettingsTile.requestRefresh(applicationContext)
+                }
             }
             Prefs.JOYSTICK_SELECTION_SOURCE,
             Prefs.JOYSTICK_SELECTION_PROFILE,
@@ -415,6 +432,7 @@ class SystemControlService : Service() {
         loadFanPreferences()
         loadOverlayPreference()
         prefs.registerOnSharedPreferenceChangeListener(preferenceListener)
+        isRunning = true
         ContextCompat.registerReceiver(
             this,
             screenReceiver,
@@ -444,7 +462,7 @@ class SystemControlService : Service() {
         startOrdinaryForeground()
         loadUsbThermalPreferences()
         loadUsbThermalSlowChargePreference()
-        loadJoystickPreferences()
+        lastJoystickTileSummary = loadJoystickPreferences().profiles.map { it.id to it.name }
         applyButtonLayout(force = true)
         applyPerformanceProfile(force = true)
         val interactive = getSystemService(PowerManager::class.java).isInteractive
@@ -479,6 +497,9 @@ class SystemControlService : Service() {
                 applyButtonLayout(force = true)
                 applyPerformanceProfile(force = true)
                 applyChargeSpeed(force = true)
+            }
+            ACTION_UPDATE_JOYSTICK -> {
+                loadJoystickPreferences(force = false)
             }
             ACTION_SET_PROJECTION_INTENT -> {
                 val token = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -517,6 +538,7 @@ class SystemControlService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener)
         if (screenReceiverRegistered) {
             unregisterReceiver(screenReceiver)
@@ -592,7 +614,9 @@ class SystemControlService : Service() {
         applyChargeSpeed()
     }
 
-    private fun loadJoystickPreferences(force: Boolean = false) {
+    private fun loadJoystickPreferences(
+        force: Boolean = false,
+    ): com.mmax.retrocontrol.data.JoystickProfileCatalog {
         joystickEffects.setAmbilightLeftStickLayout(
             AmbilightPreferences.leftStickLayout(prefs)
         )
@@ -608,6 +632,7 @@ class SystemControlService : Service() {
             )
         joystickEffects.apply(joystickProfile, force = force)
         requestControlNotificationUpdate()
+        return catalog
     }
 
     private fun loadOverlayPreference() {
