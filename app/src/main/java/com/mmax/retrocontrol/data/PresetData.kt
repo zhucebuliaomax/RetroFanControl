@@ -10,14 +10,18 @@ data class ControlPreset(
     val buttonLayoutId: String? = ButtonLayoutProfileCatalog.NINTENDO_ID,
     val performanceProfileId: String? = BuiltInPerformanceProfile.STOCK.id,
     val notificationEnabled: Boolean = false,
+    val hasCustomName: Boolean = id !in ControlPresetCatalog.factoryIds,
 ) {
     init {
         require(id.isNotBlank()) { "A preset requires an id" }
         require(name.isNotBlank()) { "A preset requires a name" }
     }
 
-    fun renamed(value: String): ControlPreset =
-        copy(name = value.trim().take(40).ifBlank { name })
+    fun renamed(value: String): ControlPreset {
+        val trimmed = value.trim().take(40)
+        if (trimmed.isBlank()) return this
+        return copy(name = trimmed, hasCustomName = true)
+    }
 }
 
 data class ControlPresetCatalog(
@@ -61,6 +65,7 @@ data class ControlPresetCatalog(
                 "profile", DEFAULT_ID, "performanceProfileId"
             ),
             notificationEnabled = false,
+            hasCustomName = false,
         )
 
         fun otherAppsPreset(): ControlPreset = ControlPreset(
@@ -82,6 +87,7 @@ data class ControlPresetCatalog(
                 "profile", OTHER_APPS_ID, "performanceProfileId"
             ),
             notificationEnabled = false,
+            hasCustomName = false,
         )
     }
 }

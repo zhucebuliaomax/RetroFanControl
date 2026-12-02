@@ -180,6 +180,7 @@ internal enum class DashboardDestination(
 
 internal enum class SettingsSubPage(@param:StringRes val label: Int) {
     PERMISSIONS(R.string.nav_permissions),
+    TILES(R.string.nav_tiles),
 }
 
 internal fun initialDashboardLocation(
@@ -215,7 +216,7 @@ internal fun AdaptiveDashboardScaffold(
     installedApps: List<InstalledAppInfo>,
     navigationFocusRequesters: List<FocusRequester>,
     controlFocusRequesters: List<FocusRequester>,
-    settingsReturnFocusRequester: FocusRequester,
+    settingsPageFocusRequesters: List<FocusRequester>,
     fanContent: @Composable () -> Unit,
     fanAction: @Composable () -> Unit,
     joystickContent: @Composable () -> Unit,
@@ -231,6 +232,7 @@ internal fun AdaptiveDashboardScaffold(
     toolsAction: @Composable () -> Unit,
     settingsContent: @Composable () -> Unit,
     permissionsContent: @Composable () -> Unit,
+    tilesContent: @Composable () -> Unit,
     footer: @Composable () -> Unit,
 ) {
     val adaptiveInfo = currentWindowAdaptiveInfoV2()
@@ -352,9 +354,10 @@ internal fun AdaptiveDashboardScaffold(
                     selectedPage = selectedSettingsPage,
                     onPageSelected = onSettingsPageSelected,
                     directive = directive,
-                    returnFocusRequester = settingsReturnFocusRequester,
+                    pageFocusRequesters = settingsPageFocusRequesters,
                     settingsContent = settingsContent,
                     permissionsContent = permissionsContent,
+                    tilesContent = tilesContent,
                     footer = footer,
                 )
             }
@@ -667,19 +670,20 @@ private fun SettingsPage(
     selectedPage: SettingsSubPage?,
     onPageSelected: (SettingsSubPage?) -> Unit,
     directive: PaneScaffoldDirective,
-    returnFocusRequester: FocusRequester,
+    pageFocusRequesters: List<FocusRequester>,
     settingsContent: @Composable () -> Unit,
     permissionsContent: @Composable () -> Unit,
+    tilesContent: @Composable () -> Unit,
     footer: @Composable () -> Unit,
 ) {
-    var restoreFocus by remember { mutableStateOf(false) }
+    var returnFocus by remember { mutableStateOf<SettingsSubPage?>(null) }
     val inputMode = LocalInputModeManager.current
     DashboardListDetail(
         directive = directive,
         detailColor = paneColors.detail,
         selected = selectedPage,
         onBack = {
-            if (inputMode.inputMode == InputMode.Keyboard) restoreFocus = true
+            if (inputMode.inputMode == InputMode.Keyboard) returnFocus = selectedPage
             onPageSelected(null)
         },
         list = {
@@ -692,11 +696,9 @@ private fun SettingsPage(
                 Spacer(Modifier.size(32.dp))
                 footer()
             }
-            LaunchedEffect(restoreFocus) {
-                if (restoreFocus) {
-                    returnFocusRequester.requestFocus()
-                    restoreFocus = false
-                }
+            LaunchedEffect(returnFocus) {
+                returnFocus?.let { pageFocusRequesters[it.ordinal].requestFocus() }
+                returnFocus = null
             }
         },
     ) { page ->
@@ -707,6 +709,7 @@ private fun SettingsPage(
         ) {
             when (page) {
                 SettingsSubPage.PERMISSIONS -> permissionsContent()
+                SettingsSubPage.TILES -> tilesContent()
             }
         }
     }

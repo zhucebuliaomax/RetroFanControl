@@ -190,6 +190,7 @@ private fun PresetListItem(
 @Composable
 fun PresetEditorDialog(
     preset: ControlPreset,
+    presetName: String = preset.name,
     fanCurveName: String,
     fanCurveChoices: List<PresetFanCurveChoice>,
     onFanCurveSelected: (String?) -> Unit,
@@ -218,7 +219,7 @@ fun PresetEditorDialog(
 ) {
     var controlPicker by remember(preset.id) { mutableStateOf<String?>(null) }
     var showRename by remember(preset.id) { mutableStateOf(false) }
-    var renameDraft by remember(preset.id, preset.name) { mutableStateOf(preset.name) }
+    var renameDraft by remember(preset.id, presetName) { mutableStateOf(presetName) }
     var showDelete by remember(preset.id) { mutableStateOf(false) }
 
     Dialog(
@@ -235,7 +236,7 @@ fun PresetEditorDialog(
             Column(Modifier.padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = preset.name,
+                        text = presetName,
                         style = MaterialTheme.typography.headlineSmallEmphasized,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -398,7 +399,9 @@ fun PresetEditorDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        onRename(renameDraft)
+                        if (renameDraft.trim() != presetName) {
+                            onRename(renameDraft)
+                        }
                         showRename = false
                     },
                     enabled = renameDraft.isNotBlank(),
@@ -419,7 +422,7 @@ fun PresetEditorDialog(
     }
     if (showDelete) {
         DeletePresetConfirmation(
-            name = preset.name,
+            name = presetName,
             onConfirm = onDelete,
             onDismiss = { showDelete = false },
         )

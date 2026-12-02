@@ -1,14 +1,8 @@
 package com.mmax.retrocontrol.feature.authorization
 
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.text.InlineTextContent
-import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
@@ -21,29 +15,18 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.Placeholder
-import androidx.compose.ui.text.PlaceholderVerticalAlign
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withLink
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.sp
 import com.mmax.retrocontrol.designsystem.SettingsPreferenceRow
 import com.mmax.retrocontrol.designsystem.SettingsListDialog
 import com.mmax.retrocontrol.designsystem.SettingsSegmentGroup
@@ -419,78 +402,9 @@ fun AuthorizationManagementSection(
 
 @Composable
 private fun UsbThermalFooter() {
-    val strategyUrl = stringResource(R.string.authorization_usb_thermal_strategy_url)
-    val strategy = stringResource(R.string.authorization_usb_thermal_strategy)
-    val footer = stringResource(R.string.authorization_usb_thermal_footer)
-    val iconId = "open-in-new"
     SettingsStandaloneFooterText(
-        text = linkedThermalFooter(footer, strategy, strategyUrl, iconId),
-        inlineContent = mapOf(
-            iconId to InlineTextContent(
-                Placeholder(14.sp, 14.sp, PlaceholderVerticalAlign.Center),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                    contentDescription = stringResource(
-                        R.string.authorization_open_usb_thermal_strategy
-                    ),
-                    modifier = Modifier.size(14.dp),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            }
-        ),
+        text = AnnotatedString(stringResource(R.string.authorization_usb_thermal_footer)),
     )
-}
-
-private fun linkedThermalFooter(
-    text: String,
-    strategy: String,
-    url: String,
-    iconId: String,
-) = buildAnnotatedString {
-    val start = text.indexOf(strategy)
-    if (start < 0) {
-        append(text)
-    } else {
-        append(text.substring(0, start))
-        withLink(LinkAnnotation.Url(url)) {
-            withStyle(SpanStyle(color = androidx.compose.ui.graphics.Color.Unspecified)) {
-                append(strategy.replace(' ', '\u00A0'))
-                appendInlineContent(iconId, "↗")
-            }
-        }
-        append(text.substring(start + strategy.length))
-    }
-    val builtText = toString()
-    listOf("48°C", "55°C", "70°C").forEach { temperature ->
-        var temperatureStart = builtText.indexOf(temperature)
-        while (temperatureStart >= 0) {
-            addStyle(
-                SpanStyle(fontWeight = FontWeight.Bold),
-                temperatureStart,
-                temperatureStart + temperature.length,
-            )
-            temperatureStart = builtText.indexOf(
-                temperature,
-                temperatureStart + temperature.length,
-            )
-        }
-    }
-}
-
-private fun emphasizedTemperatures(text: String) = buildAnnotatedString {
-    append(text)
-    listOf("48°C", "55°C", "70°C").forEach { temperature ->
-        var start = text.indexOf(temperature)
-        while (start >= 0) {
-            addStyle(
-                style = SpanStyle(fontWeight = FontWeight.Bold),
-                start = start,
-                end = start + temperature.length,
-            )
-            start = text.indexOf(temperature, start + temperature.length)
-        }
-    }
 }
 
 @Composable

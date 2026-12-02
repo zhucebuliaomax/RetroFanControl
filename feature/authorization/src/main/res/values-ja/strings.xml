@@ -36,7 +36,7 @@
     <string name="authorization_import_data">データをインポート</string>
     <string name="authorization_import_data_summary">データをインポートしてもローカルデータは置き換えられません</string>
     <string name="authorization_reset_data">すべてのデータをリセット</string>
-    <string name="authorization_usb_thermal_footer">複数の制御元がファンを競合して操作しないよう、カーネルのUSBファン制御は無効化されます。有効にすると、充電中にRetroControlは専用のUSB温度カーブを独立して評価し、現在のアプリカーブと比較して高い方の出力を使用します。デフォルトカーブは48°Cから穏やかに回転を開始し、55°C–70°Cにかけて段階的に引き上げることで、標準の43°C/45°Cしきい値より静かにしつつUSBの高温から保護します。詳細はRP6カーネル温度制御戦略を確認してください。</string>
+    <string name="authorization_usb_thermal_footer">複数の制御元がファンを競合して操作しないよう、カーネルのUSBファン制御は無効化されます。有効にすると、充電中にRetroControlは専用のUSB温度カーブを独立して評価し、現在のアプリカーブと比較して高い方の出力を使用します。</string>
     <string name="authorization_usb_thermal_strategy">RP6カーネル温度制御戦略</string>
     <string name="authorization_open_usb_thermal_strategy">RP6カーネル温度制御戦略を開く</string>
     <string name="authorization_usb_thermal_strategy_url">https://github.com/zhucebuliaomax/RetroFanControl/blob/codex/dev/docs/RP6%20Kernel%20Thermal%20Strategy.md</string>

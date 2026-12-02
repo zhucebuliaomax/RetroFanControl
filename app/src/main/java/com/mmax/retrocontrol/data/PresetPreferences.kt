@@ -167,6 +167,7 @@ object PresetPreferences {
             name = name.trim().take(40).ifBlank { "New preset" },
             isDefault = false,
             notificationEnabled = false,
+            hasCustomName = true,
         )
         val updated = current.copy(catalog = current.catalog.plus(preset))
         persist(prefs, updated)
@@ -193,6 +194,7 @@ object PresetPreferences {
                 id = "preset-${UUID.randomUUID()}",
                 name = preset.name.trim().take(40).ifBlank { "New preset" },
                 isDefault = false,
+                hasCustomName = true,
             ),
             availableFanCurveIds,
             availableJoystickProfileIds,
@@ -372,7 +374,20 @@ object PresetPreferences {
         }
     }
 
-    private fun encodeCatalog(catalog: ControlPresetCatalog): String {
+    internal fun resolveHasCustomName(
+        id: String,
+        name: String,
+        explicitCustomName: Boolean?,
+    ): Boolean = explicitCustomName ?: when (id) {
+        ControlPresetCatalog.DEFAULT_ID ->
+            !name.equals("Game", ignoreCase = true) &&
+                !name.equals("Games", ignoreCase = true)
+        ControlPresetCatalog.OTHER_APPS_ID ->
+            !name.equals("Other apps", ignoreCase = true)
+        else -> true
+    }
+
+    internal fun encodeCatalog(catalog: ControlPresetCatalog): String {
         val presets = JSONArray()
         catalog.presets.forEach { preset ->
             presets.put(
@@ -380,6 +395,7 @@ object PresetPreferences {
                     .put("id", preset.id)
                     .put("name", preset.name)
                     .put("default", preset.isDefault)
+                    .put("customName", preset.hasCustomName)
                     .put("fanCurveId", preset.fanCurveId ?: JSONObject.NULL)
                     .put("joystickId", preset.joystickId ?: JSONObject.NULL)
                     .put("buttonLayoutId", preset.buttonLayoutId ?: JSONObject.NULL)
@@ -390,13 +406,22 @@ object PresetPreferences {
         return JSONObject().put("presets", presets).toString()
     }
 
-    private fun decodeCatalog(serialized: String): ControlPresetCatalog = runCatching {
+    internal fun decodeCatalog(serialized: String): ControlPresetCatalog = runCatching {
         val array = JSONObject(serialized).getJSONArray("presets")
         val presets = buildList {
             for (index in 0 until array.length()) {
                 val item = array.getJSONObject(index)
                 val id = item.getString("id").takeIf(String::isNotBlank) ?: continue
                 val name = item.optString("name").takeIf(String::isNotBlank) ?: continue
+                val hasCustomName = resolveHasCustomName(
+                    id = id,
+                    name = name,
+                    explicitCustomName = if (item.has("customName")) {
+                        item.optBoolean("customName", id !in ControlPresetCatalog.factoryIds)
+                    } else {
+                        null
+                    },
+                )
                 add(
                     ControlPreset(
                         id = id,
@@ -407,6 +432,7 @@ object PresetPreferences {
                         buttonLayoutId = item.nullableString("buttonLayoutId"),
                         performanceProfileId = item.nullableString("performanceProfileId"),
                         notificationEnabled = item.optBoolean("notificationEnabled", false),
+                        hasCustomName = hasCustomName,
                     )
                 )
             }

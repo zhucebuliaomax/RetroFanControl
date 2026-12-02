@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -291,7 +292,9 @@ fun DashboardScreen(
     val addPresetFocusRequester = remember { FocusRequester() }
     val toolsFocusRequesters = remember { List(4) { FocusRequester() } }
     val toolsRebootFabFocusRequester = remember { FocusRequester() }
-    val permissionsEntryFocusRequester = remember { FocusRequester() }
+    val settingsPageFocusRequesters = remember {
+        List(SettingsSubPage.entries.size) { FocusRequester() }
+    }
     val settingsFocusRequesters = remember { List(13) { FocusRequester() } }
     val permissionsFocusRequesters = remember { List(5) { FocusRequester() } }
     val githubFocusRequester = remember { FocusRequester() }
@@ -359,7 +362,7 @@ fun DashboardScreen(
     val presetItems = state.presetConfig.catalog.presets.map { preset ->
         PresetListItemUiState(
             id = preset.id,
-            name = preset.name,
+            name = preset.displayName(context),
             isDefault = preset.id in ControlPresetCatalog.factoryIds,
             fanCurveName = fanCurveName(preset.fanCurveId),
             joystickProfileName = joystickProfileName(preset.joystickId),
@@ -375,7 +378,7 @@ fun DashboardScreen(
             isGame = app.isGame,
         )
         val summary = buildList {
-            add(effectivePreset.name)
+            add(effectivePreset.displayName(context))
             profile?.fanCurveId?.let { add(fanCurveName(it)) }
             profile?.joystickId?.let { add(joystickProfileName(it)) }
             profile?.buttonLayoutId?.let { add(buttonLayoutProfileName(it)) }
@@ -393,7 +396,12 @@ fun DashboardScreen(
         val performance = state.performanceProfiles.profile(preset.performanceProfileId)
             ?.let { it.displayName(context) to it }
         return ControlItemJson.encodePreset(
-            preset, fanCurve, joystick, buttonLayout, performance,
+            preset,
+            fanCurve,
+            joystick,
+            buttonLayout,
+            performance,
+            name = preset.displayName(context),
         )
     }
 
@@ -402,7 +410,9 @@ fun DashboardScreen(
             ExportListKind.PRESET -> state.presetConfig.catalog.presets
                 .filter { selectedIds == null || it.id in selectedIds }
                 .mapNotNull { preset ->
-                    encodedPreset(preset.id)?.let { PendingExportFile(preset.name, it) }
+                    encodedPreset(preset.id)?.let {
+                        PendingExportFile(preset.displayName(context), it)
+                    }
                 }
             ExportListKind.FAN -> state.fanConfig.catalog.profiles
                 .filter { selectedIds == null || it.id in selectedIds }
@@ -559,7 +569,7 @@ fun DashboardScreen(
         onAppSelected = { selectedApp = it },
         navigationFocusRequesters = navigationFocusRequesters,
         controlFocusRequesters = controlFocusRequesters,
-        settingsReturnFocusRequester = permissionsEntryFocusRequester,
+        settingsPageFocusRequesters = settingsPageFocusRequesters,
         fanContent = {
             FanProfilesSection(
                 state = FanProfileSectionState(
@@ -727,11 +737,11 @@ fun DashboardScreen(
             val nonGameProfile = state.presetConfig.defaultPreset(false)
             DefaultProfileSection(
                 gameProfileId = gameProfile.id,
-                gameProfileName = gameProfile.name,
+                gameProfileName = gameProfile.displayName(context),
                 nonGameProfileId = nonGameProfile.id,
-                nonGameProfileName = nonGameProfile.name,
+                nonGameProfileName = nonGameProfile.displayName(context),
                 profileChoices = state.presetConfig.catalog.presets.map {
-                    AppProfileChoice(it.id, it.name)
+                    AppProfileChoice(it.id, it.displayName(context))
                 },
                 onDefaultProfileSelected = { isGame, id ->
                     vm.selectDefaultProfile(isGame, id)
@@ -835,9 +845,9 @@ fun DashboardScreen(
                 profile = profile,
                 selectedProfileName = appControlSummary(
                     overrideValue = profile?.presetId?.let {
-                        state.presetConfig.catalog.preset(it)?.name
+                        state.presetConfig.catalog.preset(it)?.displayName(context)
                     },
-                    inheritedValue = effectivePreset.name,
+                    inheritedValue = effectivePreset.displayName(context),
                     formatFollow = { resources.getString(R.string.follow_default_value, it) },
                 ),
                 selectedFanCurveName = appControlSummary(
@@ -866,11 +876,11 @@ fun DashboardScreen(
                         AppProfileChoice(
                             null,
                             resources.getString(R.string.follow_default),
-                            effectivePreset.name,
+                            effectivePreset.displayName(context),
                         )
                     )
                     state.presetConfig.catalog.presets.forEach {
-                        add(AppProfileChoice(it.id, it.name))
+                        add(AppProfileChoice(it.id, it.displayName(context)))
                     }
                 },
                 fanCurveChoices = buildList {
@@ -1047,18 +1057,19 @@ fun DashboardScreen(
         },
         settingsContent = {
             val permissionsSelected = selectedSettingsPage == SettingsSubPage.PERMISSIONS
+            val tilesSelected = selectedSettingsPage == SettingsSubPage.TILES
             SettingsSegmentGroup {
                 SegmentedListItem(
                     selected = permissionsSelected,
                     onClick = { selectedSettingsPage = SettingsSubPage.PERMISSIONS },
                     colors = settingsSegmentedColors(),
-                    shapes = settingsSegmentedShapes(index = 0, count = 1),
+                    shapes = settingsSegmentedShapes(index = 0, count = 2),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .focusRequester(permissionsEntryFocusRequester)
+                        .focusRequester(settingsPageFocusRequesters[SettingsSubPage.PERMISSIONS.ordinal])
                         .focusProperties {
                             up = FocusRequester.Default
-                            down = settingsFocusRequesters[0]
+                            down = settingsPageFocusRequesters[SettingsSubPage.TILES.ordinal]
                             left = FocusRequester.Default
                             right = FocusRequester.Default
                         }
@@ -1079,6 +1090,44 @@ fun DashboardScreen(
                         Text(
                             text = stringResource(R.string.nav_permissions),
                             style = if (permissionsSelected) {
+                                MaterialTheme.typography.titleMediumEmphasized
+                            } else {
+                                MaterialTheme.typography.bodyLargeEmphasized
+                            },
+                        )
+                    },
+                )
+                SegmentedListItem(
+                    selected = tilesSelected,
+                    onClick = { selectedSettingsPage = SettingsSubPage.TILES },
+                    colors = settingsSegmentedColors(),
+                    shapes = settingsSegmentedShapes(index = 1, count = 2),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(settingsPageFocusRequesters[SettingsSubPage.TILES.ordinal])
+                        .focusProperties {
+                            up = settingsPageFocusRequesters[SettingsSubPage.PERMISSIONS.ordinal]
+                            down = settingsFocusRequesters[0]
+                            left = FocusRequester.Default
+                            right = FocusRequester.Default
+                        }
+                        .bringIntoViewOnFocus(),
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.GridView,
+                            contentDescription = null,
+                        )
+                    },
+                    trailingContent = {
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                        )
+                    },
+                    content = {
+                        Text(
+                            text = stringResource(R.string.nav_tiles),
+                            style = if (tilesSelected) {
                                 MaterialTheme.typography.titleMediumEmphasized
                             } else {
                                 MaterialTheme.typography.bodyLargeEmphasized
@@ -1137,7 +1186,7 @@ fun DashboardScreen(
                 autoStartModifier = Modifier
                     .focusRequester(settingsFocusRequesters[0])
                     .focusProperties {
-                        up = permissionsEntryFocusRequester
+                        up = settingsPageFocusRequesters[SettingsSubPage.TILES.ordinal]
                         down = settingsFocusRequesters[3]
                         left = FocusRequester.Default
                         right = FocusRequester.Default
@@ -1309,6 +1358,7 @@ fun DashboardScreen(
                     },
             )
         },
+        tilesContent = { TilesGuideSection() },
         footer = {
             AppFooter(
                 linkModifier = Modifier
@@ -1413,6 +1463,7 @@ fun DashboardScreen(
         val preset = state.presetConfig.catalog.preset(presetId) ?: return@let
         PresetEditorDialog(
             preset = preset,
+            presetName = preset.displayName(context),
             fanCurveName = fanCurveName(preset.fanCurveId),
             fanCurveChoices = buildList {
                 add(PresetFanCurveChoice(id = null, name = offName))

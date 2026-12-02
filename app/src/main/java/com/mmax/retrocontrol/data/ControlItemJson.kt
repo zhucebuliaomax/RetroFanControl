@@ -50,6 +50,7 @@ object ControlItemJson {
         joystick: JoystickProfile? = null,
         buttonLayout: ButtonLayoutProfile? = null,
         performance: Pair<String, PerformanceProfile>? = null,
+        name: String = preset.name,
     ): String {
         val data = JSONObject()
             .put("fanCurveId", preset.fanCurveId ?: JSONObject.NULL)
@@ -57,15 +58,15 @@ object ControlItemJson {
             .put("buttonLayoutId", preset.buttonLayoutId ?: JSONObject.NULL)
             .put("performanceProfileId", preset.performanceProfileId ?: JSONObject.NULL)
             .put("notificationEnabled", preset.notificationEnabled)
-        fanCurve?.let { (name, profile) ->
-            data.put("fanCurve", encodeFanCurveData(name, profile))
+        fanCurve?.let { (fanCurveName, profile) ->
+            data.put("fanCurve", encodeFanCurveData(fanCurveName, profile))
         }
         joystick?.let { data.put("joystick", encodeJoystickData(it)) }
         buttonLayout?.let { data.put("buttonLayout", encodeButtonLayoutData(it)) }
-        performance?.let { (name, profile) ->
-            data.put("performance", encodePerformanceData(name, profile))
+        performance?.let { (performanceName, profile) ->
+            data.put("performance", encodePerformanceData(performanceName, profile))
         }
-        return root(type = "profile", name = preset.name, data = data)
+        return root(type = "profile", name = name, data = data)
     }
 
     fun encodeFanCurve(name: String, profile: FanCurveProfile): String = root(
@@ -117,6 +118,7 @@ object ControlItemJson {
                     buttonLayoutId = data.nullableString("buttonLayoutId"),
                     performanceProfileId = data.nullableString("performanceProfileId"),
                     notificationEnabled = data.optBoolean("notificationEnabled", false),
+                    hasCustomName = true,
                 )
                 Item.Preset(
                     name = name,

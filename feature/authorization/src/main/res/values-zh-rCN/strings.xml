@@ -36,7 +36,7 @@
     <string name="authorization_import_data">导入数据</string>
     <string name="authorization_import_data_summary">导入数据不会替换本地数据</string>
     <string name="authorization_reset_data">重置所有数据</string>
-    <string name="authorization_usb_thermal_footer">为避免多个控制方争抢风扇，内核USB风扇策略已被关闭。启用后，充电时RetroControl会独立评估专用USB温度曲线，并在它与当前应用曲线之间采用较高的输出。默认曲线从48°C温和起转并在55°C–70°C区间逐步拉升，相比原厂43°C/45°C阈值更柔和，同时兼顾USB高温保护。更多详情请查看RP6内核温控策略。</string>
+    <string name="authorization_usb_thermal_footer">为避免多个控制方争抢风扇，内核USB风扇策略已被关闭。启用后，充电时RetroControl会独立评估专用USB温度曲线，并在它与当前应用曲线之间采用较高的输出。</string>
     <string name="authorization_usb_thermal_strategy">RP6内核温控策略</string>
     <string name="authorization_open_usb_thermal_strategy">打开RP6内核温控策略</string>
     <string name="authorization_usb_thermal_strategy_url">https://github.com/zhucebuliaomax/RetroFanControl/blob/codex/dev/docs/RP6%20Kernel%20Thermal%20Strategy.md</string>

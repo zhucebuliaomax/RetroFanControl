@@ -800,7 +800,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             addItem(it.id, ControlItemJson.encodePerformance(it.displayName(context), it))
         }
         state.presetConfig.catalog.presets.forEach {
-            addItem(it.id, ControlItemJson.encodePreset(it))
+            addItem(it.id, ControlItemJson.encodePreset(it, name = it.displayName(context)))
         }
 
         val apps = JSONArray()
@@ -960,7 +960,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         val performanceIdSet = PerformanceProfilePreferences.load(prefs, policies).profiles
             .mapTo(mutableSetOf()) { it.id }
         val presetNames = mutableState.value.presetConfig.catalog.presets
-            .mapTo(mutableSetOf()) { it.name }
+            .mapTo(mutableSetOf()) { it.displayName(context) }
         entries.forEach { (sourceId, item) ->
             if (item !is ControlItemJson.Item.Preset) return@forEach
             val imported = item.value.copy(
