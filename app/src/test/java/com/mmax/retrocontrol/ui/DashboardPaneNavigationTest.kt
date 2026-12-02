@@ -4,7 +4,10 @@ package com.mmax.retrocontrol.ui
 
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
 import androidx.compose.material3.adaptive.layout.PaneAdaptedValue
+import androidx.compose.ui.focus.FocusDirection
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DashboardPaneNavigationTest {
@@ -27,5 +30,19 @@ class DashboardPaneNavigationTest {
                 detail[ListDetailPaneScaffoldRole.List],
             )
         }
+    }
+
+    @Test
+    fun verticalFocusExitRespectsPaneBoundaries() {
+        assertTrue(shouldBlockPaneFocusExit(FocusDirection.Up, blockDownExit = true))
+        assertTrue(shouldBlockPaneFocusExit(FocusDirection.Up, blockDownExit = false))
+
+        assertTrue(shouldBlockPaneFocusExit(FocusDirection.Down, blockDownExit = true))
+        assertFalse(shouldBlockPaneFocusExit(FocusDirection.Down, blockDownExit = false))
+
+        assertFalse(shouldBlockPaneFocusExit(FocusDirection.Left, blockDownExit = true))
+        assertFalse(shouldBlockPaneFocusExit(FocusDirection.Left, blockDownExit = false))
+        assertFalse(shouldBlockPaneFocusExit(FocusDirection.Right, blockDownExit = true))
+        assertFalse(shouldBlockPaneFocusExit(FocusDirection.Right, blockDownExit = false))
     }
 }

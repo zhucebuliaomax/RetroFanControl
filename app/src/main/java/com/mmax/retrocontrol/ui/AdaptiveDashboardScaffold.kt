@@ -81,10 +81,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -307,53 +309,74 @@ internal fun AdaptiveDashboardScaffold(
         navigationItemVerticalArrangement = Arrangement.Center,
         containerColor = paneColors.navigation,
     ) {
-        when (selectedDestination) {
-            DashboardDestination.CONTROLS -> ControlsPage(
-                paneColors = paneColors,
-                selectedControl = selectedControl,
-                onControlSelected = onControlSelected,
-                directive = directive,
-                controlFocusRequesters = controlFocusRequesters,
-                fanContent = fanContent,
-                fanAction = fanAction,
-                joystickContent = joystickContent,
-                joystickAction = joystickAction,
-                buttonLayoutContent = buttonLayoutContent,
-                buttonLayoutAction = buttonLayoutAction,
-                presetContent = presetContent,
-                presetAction = presetAction,
-                performanceContent = performanceContent,
-                performanceAction = performanceAction,
-            )
+        CompositionLocalProvider(LocalBlockDownFocusExit provides !isNavigationBar) {
+            when (selectedDestination) {
+                DashboardDestination.CONTROLS -> ControlsPage(
+                    paneColors = paneColors,
+                    selectedControl = selectedControl,
+                    onControlSelected = onControlSelected,
+                    directive = directive,
+                    controlFocusRequesters = controlFocusRequesters,
+                    fanContent = fanContent,
+                    fanAction = fanAction,
+                    joystickContent = joystickContent,
+                    joystickAction = joystickAction,
+                    buttonLayoutContent = buttonLayoutContent,
+                    buttonLayoutAction = buttonLayoutAction,
+                    presetContent = presetContent,
+                    presetAction = presetAction,
+                    performanceContent = performanceContent,
+                    performanceAction = performanceAction,
+                )
 
-            DashboardDestination.APPS -> AppsPage(
-                paneColors = paneColors,
-                selectedApp = selectedApp,
-                onAppSelected = onAppSelected,
-                installedApps = installedApps,
-                directive = directive,
-                appProfileContent = appProfileContent,
-            )
+                DashboardDestination.APPS -> AppsPage(
+                    paneColors = paneColors,
+                    selectedApp = selectedApp,
+                    onAppSelected = onAppSelected,
+                    installedApps = installedApps,
+                    directive = directive,
+                    appProfileContent = appProfileContent,
+                )
 
-            DashboardDestination.TOOLS -> DashboardPage(
-                title = stringResource(R.string.nav_tools),
-                pageColor = paneColors.list,
-                itemColor = paneColors.listItem,
-                floatingAction = toolsAction,
-            ) {
-                toolsContent()
+                DashboardDestination.TOOLS -> DashboardPage(
+                    title = stringResource(R.string.nav_tools),
+                    pageColor = paneColors.list,
+                    itemColor = paneColors.listItem,
+                    floatingAction = toolsAction,
+                ) {
+                    toolsContent()
+                }
+
+                DashboardDestination.SETTINGS -> SettingsPage(
+                    paneColors = paneColors,
+                    selectedPage = selectedSettingsPage,
+                    onPageSelected = onSettingsPageSelected,
+                    directive = directive,
+                    returnFocusRequester = settingsReturnFocusRequester,
+                    settingsContent = settingsContent,
+                    permissionsContent = permissionsContent,
+                    footer = footer,
+                )
             }
+        }
+    }
+}
 
-            DashboardDestination.SETTINGS -> SettingsPage(
-                paneColors = paneColors,
-                selectedPage = selectedSettingsPage,
-                onPageSelected = onSettingsPageSelected,
-                directive = directive,
-                returnFocusRequester = settingsReturnFocusRequester,
-                settingsContent = settingsContent,
-                permissionsContent = permissionsContent,
-                footer = footer,
-            )
+private val LocalBlockDownFocusExit = staticCompositionLocalOf { false }
+
+internal fun shouldBlockPaneFocusExit(
+    direction: FocusDirection,
+    blockDownExit: Boolean,
+): Boolean = when (direction) {
+    FocusDirection.Up -> true
+    FocusDirection.Down -> blockDownExit
+    else -> false
+}
+
+private fun Modifier.keepVerticalFocusInPane(blockDownExit: Boolean): Modifier = focusProperties {
+    onExit = {
+        if (shouldBlockPaneFocusExit(requestedFocusDirection, blockDownExit)) {
+            cancelFocusChange()
         }
     }
 }
@@ -367,8 +390,12 @@ private fun DashboardPane(
     floatingAction: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
+    val blockDownExit = LocalBlockDownFocusExit.current
     Scaffold(
-        modifier = modifier.fillMaxSize().focusGroup(),
+        modifier = modifier
+            .fillMaxSize()
+            .keepVerticalFocusInPane(blockDownExit = blockDownExit)
+            .focusGroup(),
         containerColor = pageColor,
         topBar = topBar,
         floatingActionButton = floatingAction,
