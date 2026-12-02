@@ -31,6 +31,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:configChanges="assetsPaths"
             android:enableOnBackInvokedCallback="true"
             android:exported="true">
             <intent-filter>

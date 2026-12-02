@@ -5,6 +5,7 @@
 
     <string name="nav_controls">コントロール</string>
     <string name="nav_apps">アプリ</string>
+    <string name="nav_tools">調整</string>
     <string name="nav_access">設定</string>
     <string name="nav_permissions">権限</string>
     <string name="control_title">コントロール</string>
@@ -193,4 +194,33 @@
     <string name="github">GitHub</string>
     <string name="github_url">https://github.com/zhucebuliaomax/RetroControl</string>
     <string name="open_github">GitHub リポジトリを開く</string>
+
+    <string name="tools_apply_failed">変更の適用に失敗しました</string>
+    <string name="tools_reboot_fab">再起動</string>
+    <string name="tools_reboot_dialog_title">デバイスを再起動しますか？</string>
+    <string name="tools_reboot_dialog_message">保留中の調整項目は再起動後に適用または復元されます。</string>
+    <string name="tools_reboot_confirm">再起動</string>
+    <string name="tools_reboot_failed">デバイスを再起動できませんでした</string>
+
+    <string name="tools_sensor_orient_title">センサー向き修正</string>
+    <string name="tools_sensor_orient_footer">画面の自動回転方向がずれる問題を修正します。LineageOS 24では横向きセンサー設定がjson.lstに書き込まれておらず、自動回転を有効にすると画面が左向きに表示されます。有効化後、再起動すると反映されます。</string>
+
+    <string name="tools_launcher_unfix_title">ランチャー横画面固定を解除</string>
+    <string name="tools_launcher_unfix_footer">縦画面でアプリを切り替える際にアニメーションが横画面表示になる問題を修正します。システムがLauncher3を強制横画面に固定しているため、縦画面でも横向きのアプリ履歴が表示されます。有効化後、即時反映されます。</string>
+
+    <string name="tools_icon_mask_title">アイコンマスク修正</string>
+    <string name="tools_icon_mask_footer">サードパーティランチャーにおけるアプリアイコンの強制円形トリミングを解除します。LineageOS 24ではシステムのアイコンマスクが円形に固定され、円形アイコンが強制的に優先されます。有効化して再起動すると切替可能なシステムアイコンマスクがマウントされ、以降は再起動なしで複数の形状をリアルタイムに切り替えられます。</string>
+    <string name="tools_icon_mask_shape_title">アイコン形状</string>
+    <string name="tools_icon_mask_shape_dialog_description">サードパーティランチャーに古いキャッシュが残る場合は、ランチャーを開き直してください。</string>
+
+    <string name="tools_icon_shape_circle">円形</string>
+    <string name="tools_icon_shape_square">正方形</string>
+    <string name="tools_icon_shape_rounded_rect">角丸四角形</string>
+    <string name="tools_icon_shape_rounded_square">大きめ角丸</string>
+    <string name="tools_icon_shape_squircle">スクワークル</string>
+    <string name="tools_icon_shape_teardrop">ティアドロップ</string>
+    <string name="tools_icon_shape_pebble">ペブル</string>
+    <string name="tools_icon_shape_arch">アーチ</string>
+    <string name="tools_icon_shape_hexagon">六角形</string>
+    <string name="tools_icon_shape_clover">クローバー</string>
 </resources>

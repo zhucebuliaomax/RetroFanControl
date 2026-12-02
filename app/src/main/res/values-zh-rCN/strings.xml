@@ -5,6 +5,7 @@
 
     <string name="nav_controls">控制</string>
     <string name="nav_apps">应用</string>
+    <string name="nav_tools">微调</string>
     <string name="nav_access">设置</string>
     <string name="nav_permissions">权限</string>
     <string name="control_title">控制项</string>
@@ -193,4 +194,33 @@
     <string name="github">GitHub</string>
     <string name="github_url">https://github.com/zhucebuliaomax/RetroControl</string>
     <string name="open_github">打开 GitHub 仓库</string>
+
+    <string name="tools_apply_failed">应用修改失败</string>
+    <string name="tools_reboot_fab">重启</string>
+    <string name="tools_reboot_dialog_title">重启设备？</string>
+    <string name="tools_reboot_dialog_message">待生效或待还原的微调修改将在设备重启后完成。</string>
+    <string name="tools_reboot_confirm">立即重启</string>
+    <string name="tools_reboot_failed">无法重启设备</string>
+
+    <string name="tools_sensor_orient_title">传感器方向修复</string>
+    <string name="tools_sensor_orient_footer">修复屏幕自动旋转方向错位的问题。LineageOS 24未将横屏传感器配置写入json.lst，导致开启自动旋转时画面朝左偏转。开启后重启生效。</string>
+
+    <string name="tools_launcher_unfix_title">解除桌面强制横屏</string>
+    <string name="tools_launcher_unfix_footer">修复竖屏切换后台时动画显示横屏的问题。系统默认将Launcher3锁定为强制横屏，导致竖屏切后台仍显示横屏多任务界面。开启后立即生效。</string>
+
+    <string name="tools_icon_mask_title">图标遮罩修复</string>
+    <string name="tools_icon_mask_footer">解除系统对第三方启动器图标的强制圆形裁切。LineageOS 24将系统图标遮罩写死为圆形并强制优先使用圆形图标。开启并重启后会挂载可切换的系统图标遮罩，之后无需重启即可实时切换多种形状。</string>
+    <string name="tools_icon_mask_shape_title">图标形状</string>
+    <string name="tools_icon_mask_shape_dialog_description">切换后如第三方启动器仍有缓存图标，重新打开启动器即可刷新。</string>
+
+    <string name="tools_icon_shape_circle">圆形</string>
+    <string name="tools_icon_shape_square">方形</string>
+    <string name="tools_icon_shape_rounded_rect">圆角矩形</string>
+    <string name="tools_icon_shape_rounded_square">大圆角方形</string>
+    <string name="tools_icon_shape_squircle">超椭圆</string>
+    <string name="tools_icon_shape_teardrop">水滴</string>
+    <string name="tools_icon_shape_pebble">鹅卵石</string>
+    <string name="tools_icon_shape_arch">拱门</string>
+    <string name="tools_icon_shape_hexagon">六边形</string>
+    <string name="tools_icon_shape_clover">四叶草</string>
 </resources>

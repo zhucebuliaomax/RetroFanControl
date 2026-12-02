@@ -5,6 +5,7 @@
 
     <string name="nav_controls">Controls</string>
     <string name="nav_apps">Apps</string>
+    <string name="nav_tools">Tweaks</string>
     <string name="nav_access">Settings</string>
     <string name="nav_permissions">Permissions</string>
     <string name="control_title">Controls</string>
@@ -208,4 +209,33 @@
     <string name="github">GitHub</string>
     <string name="github_url">https://github.com/zhucebuliaomax/RetroControl</string>
     <string name="open_github">Open GitHub repository</string>
+
+    <string name="tools_apply_failed">Failed to apply tweak</string>
+    <string name="tools_reboot_fab">Reboot</string>
+    <string name="tools_reboot_dialog_title">Reboot device?</string>
+    <string name="tools_reboot_dialog_message">Your pending tweak changes will take effect or be cleanly restored after rebooting.</string>
+    <string name="tools_reboot_confirm">Reboot</string>
+    <string name="tools_reboot_failed">Unable to reboot device</string>
+
+    <string name="tools_sensor_orient_title">Sensor orientation fix</string>
+    <string name="tools_sensor_orient_footer">Fixes misaligned screen auto-rotation. LineageOS 24 omits the landscape sensor configuration from json.lst, causing auto-rotation to face left. Takes effect after rebooting.</string>
+
+    <string name="tools_launcher_unfix_title">Unfix launcher landscape</string>
+    <string name="tools_launcher_unfix_footer">Fixes landscape recents animation when switching apps in portrait mode. The system locks Launcher3 to fixed landscape by default, causing portrait app switching to show a landscape recents view. Takes effect immediately.</string>
+
+    <string name="tools_icon_mask_title">Icon mask fix</string>
+    <string name="tools_icon_mask_footer">Removes forced circular icon cropping for third-party launchers. LineageOS 24 hardcodes a circular system icon mask and prefers round icons. Enabling and rebooting mounts switchable system icon masks, allowing live shape changes without rebooting.</string>
+    <string name="tools_icon_mask_shape_title">Icon shape</string>
+    <string name="tools_icon_mask_shape_dialog_description">Third-party launchers may need to be reopened to refresh cached icons.</string>
+
+    <string name="tools_icon_shape_circle">Circle</string>
+    <string name="tools_icon_shape_square">Square</string>
+    <string name="tools_icon_shape_rounded_rect">Rounded rectangle</string>
+    <string name="tools_icon_shape_rounded_square">Rounded square</string>
+    <string name="tools_icon_shape_squircle">Squircle</string>
+    <string name="tools_icon_shape_teardrop">Teardrop</string>
+    <string name="tools_icon_shape_pebble">Pebble</string>
+    <string name="tools_icon_shape_arch">Arch</string>
+    <string name="tools_icon_shape_hexagon">Hexagon</string>
+    <string name="tools_icon_shape_clover">Clover</string>
 </resources>

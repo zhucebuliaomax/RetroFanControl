@@ -56,6 +56,20 @@ object Prefs {
     const val ROOT_NOTICE_ACKNOWLEDGED = "root_notice_acknowledged"
     const val FIRST_LAUNCH_ACCESS_SHOWN = "first_launch_access_shown"
 
+    const val RP6_TWEAKS_CACHED = "rp6_tweaks_cached_v1"
+    const val RP6_TWEAKS_SENSOR_AVAILABLE = "rp6_tweaks_sensor_available"
+    const val RP6_TWEAKS_SENSOR_ENABLED = "rp6_tweaks_sensor_enabled"
+    const val RP6_TWEAKS_SENSOR_BOOT_BASELINE = "rp6_tweaks_sensor_boot_baseline"
+    const val RP6_TWEAKS_LAUNCHER_AVAILABLE = "rp6_tweaks_launcher_available"
+    const val RP6_TWEAKS_LAUNCHER_ENABLED = "rp6_tweaks_launcher_enabled"
+    const val RP6_TWEAKS_ICON_MASK_ENABLED = "rp6_tweaks_icon_mask_enabled"
+    const val RP6_TWEAKS_ICON_MASK_SHAPE = "rp6_tweaks_icon_mask_shape"
+    const val RP6_TWEAKS_ICON_MASK_LOADED = "rp6_tweaks_icon_mask_loaded"
+    const val RP6_TWEAKS_ICON_MASK_ANY_MOUNTED = "rp6_tweaks_icon_mask_any_mounted"
+    const val RP6_TWEAKS_BOOT_COUNT = "rp6_tweaks_boot_count"
+    const val RP6_TWEAKS_SENSOR_REBOOT_REQUIRED = "rp6_tweaks_sensor_reboot_required"
+    const val RP6_TWEAKS_ICON_MASK_REBOOT_REQUIRED = "rp6_tweaks_icon_mask_reboot_required"
+
     fun isKernelFanTripBackup(key: String): Boolean =
         key.startsWith(KERNEL_FAN_TRIP_ORIGINAL_PREFIX)
 }

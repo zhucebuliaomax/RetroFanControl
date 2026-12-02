@@ -164,16 +164,28 @@ internal enum class DashboardDestination(
         R.drawable.nav_apps_outlined,
         R.drawable.nav_apps_filled,
     ),
+    TOOLS(
+        R.string.nav_tools,
+        R.drawable.nav_tools_outlined,
+        R.drawable.nav_tools_filled,
+    ),
     SETTINGS(
         R.string.nav_access,
         R.drawable.nav_access_outlined,
         R.drawable.nav_access_filled,
     ),
-    PERMISSIONS(
-        R.string.nav_permissions,
-        R.drawable.nav_permissions,
-        R.drawable.nav_permissions,
-    ),
+}
+
+internal enum class SettingsSubPage(@param:StringRes val label: Int) {
+    PERMISSIONS(R.string.nav_permissions),
+}
+
+internal fun initialDashboardLocation(
+    startOnAccess: Boolean,
+): Pair<DashboardDestination, SettingsSubPage?> = if (startOnAccess) {
+    DashboardDestination.SETTINGS to SettingsSubPage.PERMISSIONS
+} else {
+    DashboardDestination.CONTROLS to null
 }
 
 internal enum class ControlModule(@param:StringRes val label: Int, @param:DrawableRes val icon: Int) {
@@ -196,9 +208,12 @@ internal fun AdaptiveDashboardScaffold(
     onControlSelected: (ControlModule?) -> Unit,
     selectedApp: String?,
     onAppSelected: (String?) -> Unit,
+    selectedSettingsPage: SettingsSubPage?,
+    onSettingsPageSelected: (SettingsSubPage?) -> Unit,
     installedApps: List<InstalledAppInfo>,
     navigationFocusRequesters: List<FocusRequester>,
     controlFocusRequesters: List<FocusRequester>,
+    settingsReturnFocusRequester: FocusRequester,
     fanContent: @Composable () -> Unit,
     fanAction: @Composable () -> Unit,
     joystickContent: @Composable () -> Unit,
@@ -210,6 +225,8 @@ internal fun AdaptiveDashboardScaffold(
     performanceContent: @Composable () -> Unit,
     performanceAction: @Composable () -> Unit,
     appProfileContent: @Composable (String) -> Unit,
+    toolsContent: @Composable () -> Unit,
+    toolsAction: @Composable () -> Unit,
     settingsContent: @Composable () -> Unit,
     permissionsContent: @Composable () -> Unit,
     footer: @Composable () -> Unit,
@@ -318,23 +335,25 @@ internal fun AdaptiveDashboardScaffold(
                 appProfileContent = appProfileContent,
             )
 
-            DashboardDestination.SETTINGS -> DashboardPage(
-                title = stringResource(R.string.nav_access),
+            DashboardDestination.TOOLS -> DashboardPage(
+                title = stringResource(R.string.nav_tools),
                 pageColor = paneColors.list,
                 itemColor = paneColors.listItem,
+                floatingAction = toolsAction,
             ) {
-                settingsContent()
+                toolsContent()
             }
 
-            DashboardDestination.PERMISSIONS -> DashboardPage(
-                title = stringResource(R.string.nav_permissions),
-                pageColor = paneColors.list,
-                itemColor = paneColors.listItem,
-            ) {
-                permissionsContent()
-                Spacer(Modifier.size(32.dp))
-                footer()
-            }
+            DashboardDestination.SETTINGS -> SettingsPage(
+                paneColors = paneColors,
+                selectedPage = selectedSettingsPage,
+                onPageSelected = onSettingsPageSelected,
+                directive = directive,
+                returnFocusRequester = settingsReturnFocusRequester,
+                settingsContent = settingsContent,
+                permissionsContent = permissionsContent,
+                footer = footer,
+            )
         }
     }
 }
@@ -368,6 +387,7 @@ private fun DashboardPage(
     pageColor: Color,
     itemColor: Color,
     contentModifier: Modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+    floatingAction: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -375,6 +395,7 @@ private fun DashboardPage(
         pageColor = pageColor,
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         itemColor = itemColor,
+        floatingAction = floatingAction,
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -609,6 +630,57 @@ private fun AppsPage(
             pageColor = paneColors.detail,
         ) {
             appProfileContent(app)
+        }
+    }
+}
+
+@Composable
+private fun SettingsPage(
+    paneColors: DashboardSurfaceColors,
+    selectedPage: SettingsSubPage?,
+    onPageSelected: (SettingsSubPage?) -> Unit,
+    directive: PaneScaffoldDirective,
+    returnFocusRequester: FocusRequester,
+    settingsContent: @Composable () -> Unit,
+    permissionsContent: @Composable () -> Unit,
+    footer: @Composable () -> Unit,
+) {
+    var restoreFocus by remember { mutableStateOf(false) }
+    val inputMode = LocalInputModeManager.current
+    DashboardListDetail(
+        directive = directive,
+        detailColor = paneColors.detail,
+        selected = selectedPage,
+        onBack = {
+            if (inputMode.inputMode == InputMode.Keyboard) restoreFocus = true
+            onPageSelected(null)
+        },
+        list = {
+            DashboardPage(
+                title = stringResource(R.string.nav_access),
+                pageColor = paneColors.list,
+                itemColor = paneColors.listItem,
+            ) {
+                settingsContent()
+                Spacer(Modifier.size(32.dp))
+                footer()
+            }
+            LaunchedEffect(restoreFocus) {
+                if (restoreFocus) {
+                    returnFocusRequester.requestFocus()
+                    restoreFocus = false
+                }
+            }
+        },
+    ) { page ->
+        DashboardDetailPage(
+            title = stringResource(page.label),
+            contentModifier = Modifier.fillMaxWidth().padding(16.dp),
+            pageColor = paneColors.detail,
+        ) {
+            when (page) {
+                SettingsSubPage.PERMISSIONS -> permissionsContent()
+            }
         }
     }
 }

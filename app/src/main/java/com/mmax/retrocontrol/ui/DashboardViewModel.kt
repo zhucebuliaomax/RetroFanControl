@@ -6,6 +6,7 @@ import android.content.pm.LauncherApps
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.os.Process
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.core.graphics.drawable.toBitmap
@@ -39,6 +40,9 @@ import com.mmax.retrocontrol.data.PerformanceProfile
 import com.mmax.retrocontrol.data.PerformanceProfilePreferences
 import com.mmax.retrocontrol.data.PerformanceTilePreferences
 import com.mmax.retrocontrol.data.Prefs
+import com.mmax.retrocontrol.data.IconMaskShape
+import com.mmax.retrocontrol.data.Rp6TweaksPreferences
+import com.mmax.retrocontrol.data.Rp6TweaksState
 import com.mmax.retrocontrol.data.UsbThermalFanControl
 import com.mmax.retrocontrol.data.UsbThermalFanCurvePreferences
 import com.mmax.retrocontrol.data.JoystickProfileCatalog
@@ -50,6 +54,7 @@ import com.mmax.retrocontrol.feature.joystick.JoystickRgbMode
 import com.mmax.retrocontrol.hardware.TelemetryRepository
 import com.mmax.retrocontrol.hardware.TelemetrySnapshot
 import com.mmax.retrocontrol.hardware.CpuFrequencyController
+import com.mmax.retrocontrol.hardware.Rp6TweaksController
 import com.mmax.retrocontrol.service.SystemControlService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,7 +62,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -91,6 +100,7 @@ data class DashboardState(
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val appProfiles: Map<String, AppControlProfile> = emptyMap(),
     val telemetry: TelemetrySnapshot = TelemetrySnapshot(),
+    val rp6Tweaks: Rp6TweaksState = Rp6TweaksState(),
 )
 
 data class ControlImportResult(
@@ -100,7 +110,16 @@ data class ControlImportResult(
 
 class DashboardViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences(Prefs.FILE, Application.MODE_PRIVATE)
-    private val mutableState = MutableStateFlow(DashboardState())
+    private val bootCount = runCatching {
+        Settings.Global.getInt(application.contentResolver, Settings.Global.BOOT_COUNT, -1)
+    }.getOrDefault(-1)
+    private val rp6TweaksMutex = Mutex()
+    private val pendingRp6TweakMutations = AtomicInteger(0)
+    private val mutableState = MutableStateFlow(
+        DashboardState(
+            rp6Tweaks = Rp6TweaksPreferences.load(prefs, bootCount),
+        )
+    )
     val state: StateFlow<DashboardState> = mutableState.asStateFlow()
 
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -117,7 +136,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             RootAccessManager.hasRoot.collectLatest { granted ->
-                if (granted) refreshPerformancePolicies()
+                if (granted) {
+                    refreshPerformancePolicies()
+                    refreshRp6Tweaks()
+                }
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -1193,6 +1215,110 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         prefs.edit { putBoolean(Prefs.THERMAL_PROTECTION_DISABLED, disabled) }
         mutableState.update { it.copy(thermalProtectionDisabled = disabled) }
         SystemControlService.startOrUpdate(getApplication())
+    }
+
+    fun refreshRp6Tweaks() {
+        if (!RootAccessManager.hasRoot.value) return
+        if (pendingRp6TweakMutations.get() > 0) return
+        viewModelScope.launch {
+            val result = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                rp6TweaksMutex.withLock {
+                    if (pendingRp6TweakMutations.get() > 0) null
+                    else Rp6TweaksController.readState()
+                }
+            }
+            if (result != null && pendingRp6TweakMutations.get() == 0) {
+                result.onSuccess { tweaks ->
+                    Rp6TweaksPreferences.save(prefs, tweaks, bootCount)
+                    mutableState.update { it.copy(rp6Tweaks = tweaks) }
+                }
+            }
+        }
+    }
+
+    fun setSensorOrientEnabled(enabled: Boolean, onFailure: () -> Unit = {}) {
+        runRp6TweakUpdate(
+            optimistic = { it.withOptimisticSensorOrient(enabled) },
+            onFailure = onFailure,
+        ) { _, next ->
+            Rp6TweaksController.setSensorOrientEnabled(enabled, next)
+        }
+    }
+
+    fun setLauncherUnfixEnabled(enabled: Boolean, onFailure: () -> Unit = {}) {
+        runRp6TweakUpdate(
+            optimistic = { it.withOptimisticLauncherUnfix(enabled) },
+            onFailure = onFailure,
+        ) { _, next ->
+            Rp6TweaksController.setLauncherUnfixEnabled(enabled, next)
+        }
+    }
+
+    fun setIconMaskEnabled(enabled: Boolean, onFailure: () -> Unit = {}) {
+        runRp6TweakUpdate(
+            optimistic = { it.withOptimisticIconMaskEnabled(enabled) },
+            onFailure = onFailure,
+        ) { _, _ ->
+            Rp6TweaksController.setIconMaskEnabled(getApplication(), enabled)
+        }
+    }
+
+    fun setIconMaskShape(shape: IconMaskShape, onFailure: () -> Unit = {}) {
+        val current = mutableState.value.rp6Tweaks
+        if (current.iconMaskEnabled && current.iconMaskShape == shape) return
+        runRp6TweakUpdate(
+            optimistic = { it.withOptimisticIconMaskShape(shape) },
+            // Let the shape-picker dialog finish dismissing cleanly before OMS triggers asset updates.
+            preExecuteDelayMs = 220L,
+            onFailure = onFailure,
+        ) { previous, _ ->
+            Rp6TweaksController.setIconMaskShape(getApplication(), shape, previous)
+        }
+    }
+
+    fun rebootDevice(onFailure: () -> Unit = {}) {
+        viewModelScope.launch {
+            val result = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                Rp6TweaksController.rebootDevice()
+            }
+            if (result.isFailure) onFailure()
+        }
+    }
+
+    private fun runRp6TweakUpdate(
+        optimistic: (Rp6TweaksState) -> Rp6TweaksState,
+        preExecuteDelayMs: Long = 0L,
+        onFailure: () -> Unit,
+        block: (previous: Rp6TweaksState, next: Rp6TweaksState) -> Result<Rp6TweaksState>,
+    ) {
+        val previous = mutableState.value.rp6Tweaks
+        val next = optimistic(previous)
+        Rp6TweaksPreferences.save(prefs, next, bootCount)
+        mutableState.update { it.copy(rp6Tweaks = next) }
+
+        pendingRp6TweakMutations.incrementAndGet()
+        viewModelScope.launch {
+            if (preExecuteDelayMs > 0L) delay(preExecuteDelayMs)
+            val result = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                rp6TweaksMutex.withLock { block(previous, next) }
+            }
+            val remaining = pendingRp6TweakMutations.decrementAndGet()
+            result
+                .onSuccess { reconciled ->
+                    if (remaining == 0) {
+                        Rp6TweaksPreferences.save(prefs, reconciled, bootCount)
+                        mutableState.update { it.copy(rp6Tweaks = reconciled) }
+                    }
+                }
+                .onFailure {
+                    if (remaining == 0) {
+                        Rp6TweaksPreferences.save(prefs, previous, bootCount)
+                        mutableState.update { it.copy(rp6Tweaks = previous) }
+                        refreshRp6Tweaks()
+                    }
+                    onFailure()
+                }
+        }
     }
 
     private fun joystickProfileIds(): Set<String> =

@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -83,8 +84,9 @@ fun FocusScrollMargin(
                 size: Float,
                 containerSize: Float,
             ): Float {
-                val safeStart = topInsetPx + marginPx
-                val safeEnd = containerSize - marginPx
+                val maxSafeStart = ((containerSize - size) / 2f).coerceAtLeast(0f)
+                val safeStart = (topInsetPx + marginPx).coerceAtMost(maxSafeStart)
+                val safeEnd = (containerSize - marginPx).coerceAtLeast(safeStart + size)
                 val trailingEdge = offset + size
                 return when {
                     offset < safeStart -> offset - safeStart
@@ -434,74 +436,72 @@ fun SettingsListDialog(
                     )
                 }
                 Spacer(Modifier.height(16.dp))
-                Column(
-                    Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
-                ) {
-                    if (itemCount == 0 && emptyLabel != null) {
-                        Text(
-                            text = emptyLabel,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    val actionCount = itemCount + if (addLabel != null) 1 else 0
-                    repeat(itemCount) { index ->
-                        val enabled = itemEnabled(index)
-                        SegmentedListItem(
-                            onClick = {
-                                if (showRadio) onSelected(index) else onItemClick(index)
-                            },
-                            enabled = enabled,
-                            shapes = ListItemDefaults.segmentedShapes(index, actionCount),
-                            leadingContent = if (showRadio) {
-                                {
-                                    RadioButton(
-                                        selected = index == selectedIndex,
-                                        onClick = { if (enabled) onSelected(index) },
-                                        enabled = enabled,
-                                        modifier = Modifier.focusProperties { canFocus = false },
+                Box(Modifier.weight(1f, fill = false)) {
+                    FocusScrollMargin(margin = 24.dp, topInset = 0.dp) {
+                        Column(
+                            Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                        ) {
+                        if (itemCount == 0 && emptyLabel != null) {
+                            Text(
+                                text = emptyLabel,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        val actionCount = itemCount + if (addLabel != null) 1 else 0
+                        repeat(itemCount) { index ->
+                            val enabled = itemEnabled(index)
+                            SegmentedListItem(
+                                onClick = {
+                                    if (showRadio) onSelected(index) else onItemClick(index)
+                                },
+                                enabled = enabled,
+                                shapes = ListItemDefaults.segmentedShapes(index, actionCount),
+                                leadingContent = if (showRadio) {
+                                    {
+                                        RadioButton(
+                                            selected = index == selectedIndex,
+                                            onClick = { if (enabled) onSelected(index) },
+                                            enabled = enabled,
+                                            modifier = Modifier.focusProperties { canFocus = false },
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                content = {
+                                    Text(
+                                        text = itemLabel(index),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                }
-                            } else {
-                                null
-                            },
-                            content = {
-                                Text(
-                                    text = itemLabel(index),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            supportingContent = itemSummary(index)?.let { summary ->
-                                { Text(summary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .bringIntoViewOnFocus(),
-                        )
+                                },
+                                supportingContent = itemSummary(index)?.let { summary ->
+                                    { Text(summary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        addLabel?.let { label ->
+                            SegmentedListItem(
+                                onClick = onAdd,
+                                shapes = ListItemDefaults.segmentedShapes(
+                                    index = actionCount - 1,
+                                    count = actionCount,
+                                ),
+                                leadingContent = {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = null,
+                                    )
+                                },
+                                content = { Text(label, fontWeight = FontWeight.Medium) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
-                    addLabel?.let { label ->
-                        SegmentedListItem(
-                            onClick = onAdd,
-                            shapes = ListItemDefaults.segmentedShapes(
-                                index = actionCount - 1,
-                                count = actionCount,
-                            ),
-                            leadingContent = {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = null,
-                                )
-                            },
-                            content = { Text(label, fontWeight = FontWeight.Medium) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .bringIntoViewOnFocus(),
-                        )
-                    }
+                }
                 }
                 Row(
                     modifier = Modifier

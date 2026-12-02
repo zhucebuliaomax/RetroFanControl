@@ -46,6 +46,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.FileUpload
@@ -60,6 +61,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -125,7 +127,10 @@ import com.mmax.retrocontrol.data.AppProfilePreferences
 import com.mmax.retrocontrol.data.Prefs
 import com.mmax.retrocontrol.data.displayName
 import com.mmax.retrocontrol.designsystem.FocusScrollMargin
+import com.mmax.retrocontrol.designsystem.SettingsSegmentGroup
 import com.mmax.retrocontrol.designsystem.bringIntoViewOnFocus
+import com.mmax.retrocontrol.designsystem.settingsSegmentedColors
+import com.mmax.retrocontrol.designsystem.settingsSegmentedShapes
 import com.mmax.retrocontrol.feature.authorization.AuthorizationManagementSection
 import com.mmax.retrocontrol.feature.authorization.AuthorizationUiState
 import com.mmax.retrocontrol.feature.authorization.PermissionsManagementSection
@@ -183,6 +188,7 @@ fun DashboardScreen(
         }
     }
     var showResetDataDialog by remember { mutableStateOf(false) }
+    var showRebootDialog by remember { mutableStateOf(false) }
     val exportDataLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -237,14 +243,15 @@ fun DashboardScreen(
     var restoreButtonLayoutFocusId by remember { mutableStateOf<String?>(null) }
     var editingPerformanceProfileId by remember { mutableStateOf<String?>(null) }
     var restorePerformanceFocusId by remember { mutableStateOf<String?>(null) }
+    val initialLocation = remember(startOnAccess) { initialDashboardLocation(startOnAccess) }
     var selectedDestination by rememberSaveable {
-        mutableStateOf(
-            if (startOnAccess) DashboardDestination.PERMISSIONS
-            else DashboardDestination.CONTROLS
-        )
+        mutableStateOf(initialLocation.first)
     }
     var selectedControl by rememberSaveable { mutableStateOf<ControlModule?>(null) }
     var selectedApp by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedSettingsPage by rememberSaveable {
+        mutableStateOf(initialLocation.second)
+    }
     var lastBackPressedAt by remember { mutableLongStateOf(0L) }
     var notificationsEnabled by remember {
         mutableStateOf(context.areFanNotificationsEnabled())
@@ -282,6 +289,9 @@ fun DashboardScreen(
         List(presetIds.size) { FocusRequester() }
     }
     val addPresetFocusRequester = remember { FocusRequester() }
+    val toolsFocusRequesters = remember { List(4) { FocusRequester() } }
+    val toolsRebootFabFocusRequester = remember { FocusRequester() }
+    val permissionsEntryFocusRequester = remember { FocusRequester() }
     val settingsFocusRequesters = remember { List(13) { FocusRequester() } }
     val permissionsFocusRequesters = remember { List(5) { FocusRequester() } }
     val githubFocusRequester = remember { FocusRequester() }
@@ -292,15 +302,22 @@ fun DashboardScreen(
         List(ControlModule.entries.size) { FocusRequester() }
     }
 
-    DisposableEffect(lifecycleOwner, context) {
+    DisposableEffect(lifecycleOwner, context, hasRoot) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationsEnabled = context.areFanNotificationsEnabled()
                 overlayPermissionGranted = Settings.canDrawOverlays(context)
+                if (hasRoot) vm.refreshRp6Tweaks()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(selectedDestination, hasRoot) {
+        if (selectedDestination == DashboardDestination.TOOLS && hasRoot && !state.rp6Tweaks.loaded) {
+            vm.refreshRp6Tweaks()
+        }
     }
 
     LaunchedEffect(notificationPermissionResultCount, context) {
@@ -531,14 +548,18 @@ fun DashboardScreen(
             selectedDestination = it
             selectedControl = null
             selectedApp = null
+            selectedSettingsPage = null
         },
         selectedControl = selectedControl,
         onControlSelected = { selectedControl = it },
         selectedApp = selectedApp,
+        selectedSettingsPage = selectedSettingsPage,
+        onSettingsPageSelected = { selectedSettingsPage = it },
         installedApps = appsWithProfileSummaries,
         onAppSelected = { selectedApp = it },
         navigationFocusRequesters = navigationFocusRequesters,
         controlFocusRequesters = controlFocusRequesters,
+        settingsReturnFocusRequester = permissionsEntryFocusRequester,
         fanContent = {
             FanProfilesSection(
                 state = FanProfileSectionState(
@@ -930,7 +951,130 @@ fun DashboardScreen(
                 },
             )
         },
+        toolsContent = {
+            val showApplyFailedToast = {
+                Toast.makeText(context, R.string.tools_apply_failed, Toast.LENGTH_SHORT).show()
+            }
+            val rebootVisible = state.rp6Tweaks.rebootRequired
+            ToolsSection(
+                state = state.rp6Tweaks,
+                hasRoot = hasRoot,
+                onSensorOrientEnabledChange = { enabled ->
+                    vm.setSensorOrientEnabled(enabled, onFailure = showApplyFailedToast)
+                },
+                onLauncherUnfixEnabledChange = { enabled ->
+                    vm.setLauncherUnfixEnabled(enabled, onFailure = showApplyFailedToast)
+                },
+                onIconMaskEnabledChange = { enabled ->
+                    vm.setIconMaskEnabled(enabled, onFailure = showApplyFailedToast)
+                },
+                onIconMaskShapeSelected = { shape ->
+                    vm.setIconMaskShape(shape, onFailure = showApplyFailedToast)
+                },
+                sensorOrientModifier = Modifier
+                    .focusRequester(toolsFocusRequesters[0])
+                    .focusProperties {
+                        up = FocusRequester.Default
+                        down = toolsFocusRequesters[1]
+                        left = FocusRequester.Default
+                        right = FocusRequester.Default
+                    },
+                launcherUnfixModifier = Modifier
+                    .focusRequester(toolsFocusRequesters[1])
+                    .focusProperties {
+                        up = toolsFocusRequesters[0]
+                        down = toolsFocusRequesters[2]
+                        left = FocusRequester.Default
+                        right = FocusRequester.Default
+                    },
+                iconMaskModifier = Modifier
+                    .focusRequester(toolsFocusRequesters[2])
+                    .focusProperties {
+                        up = toolsFocusRequesters[1]
+                        down = when {
+                            state.rp6Tweaks.iconMaskEnabled -> toolsFocusRequesters[3]
+                            rebootVisible -> toolsRebootFabFocusRequester
+                            else -> FocusRequester.Default
+                        }
+                        left = FocusRequester.Default
+                        right = FocusRequester.Default
+                    },
+                iconMaskShapeModifier = Modifier
+                    .focusRequester(toolsFocusRequesters[3])
+                    .focusProperties {
+                        up = toolsFocusRequesters[2]
+                        down = if (rebootVisible) {
+                            toolsRebootFabFocusRequester
+                        } else {
+                            FocusRequester.Default
+                        }
+                        left = FocusRequester.Default
+                        right = FocusRequester.Default
+                    },
+            )
+        },
+        toolsAction = {
+            val lastRowFocus = if (state.rp6Tweaks.iconMaskEnabled) {
+                toolsFocusRequesters[3]
+            } else {
+                toolsFocusRequesters[2]
+            }
+            ToolsRebootFloatingActionButton(
+                visible = state.rp6Tweaks.rebootRequired,
+                onClick = { showRebootDialog = true },
+                modifier = Modifier
+                    .focusRequester(toolsRebootFabFocusRequester)
+                    .focusProperties {
+                        up = lastRowFocus
+                        down = FocusRequester.Default
+                        left = FocusRequester.Default
+                        right = FocusRequester.Default
+                    },
+            )
+        },
         settingsContent = {
+            val permissionsSelected = selectedSettingsPage == SettingsSubPage.PERMISSIONS
+            SettingsSegmentGroup {
+                SegmentedListItem(
+                    selected = permissionsSelected,
+                    onClick = { selectedSettingsPage = SettingsSubPage.PERMISSIONS },
+                    colors = settingsSegmentedColors(),
+                    shapes = settingsSegmentedShapes(index = 0, count = 1),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(permissionsEntryFocusRequester)
+                        .focusProperties {
+                            up = FocusRequester.Default
+                            down = settingsFocusRequesters[0]
+                            left = FocusRequester.Default
+                            right = FocusRequester.Default
+                        }
+                        .bringIntoViewOnFocus(),
+                    leadingContent = {
+                        Icon(
+                            painter = painterResource(R.drawable.nav_permissions),
+                            contentDescription = null,
+                        )
+                    },
+                    trailingContent = {
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                        )
+                    },
+                    content = {
+                        Text(
+                            text = stringResource(R.string.nav_permissions),
+                            style = if (permissionsSelected) {
+                                MaterialTheme.typography.titleMediumEmphasized
+                            } else {
+                                MaterialTheme.typography.bodyLargeEmphasized
+                            },
+                        )
+                    },
+                )
+            }
+            Spacer(Modifier.height(20.dp))
             AuthorizationManagementSection(
                 state = AuthorizationUiState(
                     telemetryOverlayEnabled = state.overlayEnabled,
@@ -980,7 +1124,7 @@ fun DashboardScreen(
                 autoStartModifier = Modifier
                     .focusRequester(settingsFocusRequesters[0])
                     .focusProperties {
-                        up = FocusRequester.Default
+                        up = permissionsEntryFocusRequester
                         down = settingsFocusRequesters[3]
                         left = FocusRequester.Default
                         right = FocusRequester.Default
@@ -1069,7 +1213,7 @@ fun DashboardScreen(
                     .focusRequester(settingsFocusRequesters[11])
                     .focusProperties {
                         up = settingsFocusRequesters[10]
-                        down = FocusRequester.Default
+                        down = githubFocusRequester
                         left = FocusRequester.Default
                         right = FocusRequester.Default
                     },
@@ -1148,7 +1292,7 @@ fun DashboardScreen(
                     .focusRequester(permissionsFocusRequesters[4])
                     .focusProperties {
                         up = permissionsFocusRequesters[3]
-                        down = githubFocusRequester
+                        down = FocusRequester.Default
                     },
             )
         },
@@ -1157,7 +1301,7 @@ fun DashboardScreen(
                 linkModifier = Modifier
                     .focusRequester(githubFocusRequester)
                     .focusProperties {
-                        up = permissionsFocusRequesters[4]
+                        up = settingsFocusRequesters[11]
                         down = FocusRequester.Default
                         left = FocusRequester.Default
                         right = FocusRequester.Default
@@ -1165,6 +1309,21 @@ fun DashboardScreen(
             )
         },
     )
+
+    if (showRebootDialog) {
+        RebootConfirmationDialog(
+            onConfirm = {
+                showRebootDialog = false
+                vm.rebootDevice(
+                    onFailure = {
+                        Toast.makeText(context, R.string.tools_reboot_failed, Toast.LENGTH_SHORT)
+                            .show()
+                    },
+                )
+            },
+            onDismiss = { showRebootDialog = false },
+        )
+    }
 
     if (showResetDataDialog) {
         AlertDialog(

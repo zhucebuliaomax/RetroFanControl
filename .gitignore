@@ -19,6 +19,7 @@ local.properties
 
 # Build and signing artifacts
 *.apk
+!app/src/main/assets/rp6_tweaks/overlays/*.apk
 *.aab
 *.apks
 *.idsig
