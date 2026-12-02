@@ -11,7 +11,7 @@
     <string name="joystick_select">选择</string>
     <string name="joystick_rename_profile">重命名配置</string>
     <string name="joystick_profile_name">配置名称</string>
-    <string name="joystick_rgb">摇杆 RGB</string>
+    <string name="joystick_rgb">摇杆RGB</string>
     <string name="joystick_color_presets">颜色预设</string>
     <string name="joystick_custom_color">自定义颜色</string>
     <string name="joystick_custom_color_picker">选择自定义颜色</string>
@@ -22,7 +22,7 @@
     <string name="joystick_mode_breathe">呼吸</string>
     <string name="joystick_mode_ambilight">环境光</string>
     <string name="joystick_mode_battery">电池电量</string>
-    <string name="joystick_mode_thermal">SoC 温度</string>
+    <string name="joystick_mode_thermal">SoC温度</string>
     <string name="joystick_mode_wave">彩虹波浪</string>
     <string name="joystick_mode_color_cycle">颜色循环</string>
     <string name="joystick_mode_meteor">流星</string>

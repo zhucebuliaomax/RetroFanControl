@@ -32,6 +32,12 @@ data class AppProfileChoice(
     val summary: String? = null,
 )
 
+internal fun appControlSummary(
+    overrideValue: String?,
+    inheritedValue: String,
+    formatFollow: (String) -> String,
+): String = overrideValue ?: formatFollow(inheritedValue)
+
 private enum class DefaultPicker { GAME, NON_GAME }
 private enum class AppPicker { PROFILE, FAN, JOYSTICK, BUTTON, PERFORMANCE, NOTIFICATION }
 
@@ -135,18 +141,24 @@ fun AppProfileSection(
         Spacer(Modifier.height(24.dp))
         SettingsSectionTitle(stringResource(R.string.control_title))
         Spacer(Modifier.height(8.dp))
+        val inheritedNotification = stringResource(
+            if (profileNotificationEnabled) R.string.option_on else R.string.option_off
+        )
+        val followNotification = stringResource(
+            R.string.follow_profile_value,
+            inheritedNotification,
+        )
+        val overrideNotification = profile?.notificationEnabled?.let { enabled ->
+            stringResource(if (enabled) R.string.option_on else R.string.option_off)
+        }
         ControlsCard(
             fanSummary = selectedFanCurveName,
             joystickSummary = selectedJoystickProfileName,
             buttonSummary = selectedButtonLayoutName,
             performanceSummary = selectedPerformanceProfileName,
-            notificationSummary = stringResource(
-                when (profile?.notificationEnabled) {
-                    true -> R.string.option_on
-                    false -> R.string.option_off
-                    null -> R.string.follow_profile
-                }
-            ),
+            notificationSummary = appControlSummary(overrideNotification, inheritedNotification) {
+                followNotification
+            },
             onFanClick = { picker = AppPicker.FAN },
             onJoystickClick = { picker = AppPicker.JOYSTICK },
             onButtonClick = { picker = AppPicker.BUTTON },

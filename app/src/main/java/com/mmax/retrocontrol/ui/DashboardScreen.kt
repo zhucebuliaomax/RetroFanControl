@@ -833,20 +833,33 @@ fun DashboardScreen(
             )
             AppProfileSection(
                 profile = profile,
-                selectedProfileName = if (profile?.presetId == null) {
-                    resources.getString(R.string.follow_default)
-                } else effectivePreset.name,
-                selectedFanCurveName = profile?.fanCurveId?.let(::fanCurveName)
-                    ?: resources.getString(R.string.follow_profile),
-                selectedJoystickProfileName = profile?.joystickId
-                    ?.let(::joystickProfileName)
-                    ?: resources.getString(R.string.follow_profile),
-                selectedButtonLayoutName = profile?.buttonLayoutId
-                    ?.let(::buttonLayoutProfileName)
-                    ?: resources.getString(R.string.follow_profile),
-                selectedPerformanceProfileName = profile?.performanceProfileId
-                    ?.let(::performanceProfileName)
-                    ?: resources.getString(R.string.follow_profile),
+                selectedProfileName = appControlSummary(
+                    overrideValue = profile?.presetId?.let {
+                        state.presetConfig.catalog.preset(it)?.name
+                    },
+                    inheritedValue = effectivePreset.name,
+                    formatFollow = { resources.getString(R.string.follow_default_value, it) },
+                ),
+                selectedFanCurveName = appControlSummary(
+                    overrideValue = profile?.fanCurveId?.let(::fanCurveName),
+                    inheritedValue = fanCurveName(effectivePreset.fanCurveId),
+                    formatFollow = { resources.getString(R.string.follow_profile_value, it) },
+                ),
+                selectedJoystickProfileName = appControlSummary(
+                    overrideValue = profile?.joystickId?.let(::joystickProfileName),
+                    inheritedValue = joystickProfileName(effectivePreset.joystickId),
+                    formatFollow = { resources.getString(R.string.follow_profile_value, it) },
+                ),
+                selectedButtonLayoutName = appControlSummary(
+                    overrideValue = profile?.buttonLayoutId?.let(::buttonLayoutProfileName),
+                    inheritedValue = buttonLayoutProfileName(effectivePreset.buttonLayoutId),
+                    formatFollow = { resources.getString(R.string.follow_profile_value, it) },
+                ),
+                selectedPerformanceProfileName = appControlSummary(
+                    overrideValue = profile?.performanceProfileId?.let(::performanceProfileName),
+                    inheritedValue = performanceProfileName(effectivePreset.performanceProfileId),
+                    formatFollow = { resources.getString(R.string.follow_profile_value, it) },
+                ),
                 profileNotificationEnabled = effectivePreset.notificationEnabled,
                 profileChoices = buildList {
                     add(

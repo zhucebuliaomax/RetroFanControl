@@ -11,7 +11,7 @@
     <string name="joystick_select">選択</string>
     <string name="joystick_rename_profile">プロファイル名を変更</string>
     <string name="joystick_profile_name">プロファイル名</string>
-    <string name="joystick_rgb">ジョイスティック RGB</string>
+    <string name="joystick_rgb">ジョイスティックRGB</string>
     <string name="joystick_color_presets">カラープリセット</string>
     <string name="joystick_custom_color">カスタムカラー</string>
     <string name="joystick_custom_color_picker">カスタムカラーを選択</string>
@@ -22,7 +22,7 @@
     <string name="joystick_mode_breathe">ブリージング</string>
     <string name="joystick_mode_ambilight">アンビライト</string>
     <string name="joystick_mode_battery">バッテリー残量</string>
-    <string name="joystick_mode_thermal">SoC 温度</string>
+    <string name="joystick_mode_thermal">SoC温度</string>
     <string name="joystick_mode_wave">レインボーウェーブ</string>
     <string name="joystick_mode_color_cycle">カラーサイクル</string>
     <string name="joystick_mode_meteor">メテオ</string>

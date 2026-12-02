@@ -27,6 +27,8 @@
     <string name="non_game_profile">その他のアプリのプロファイル</string>
     <string name="follow_profile">プロファイルに従う</string>
     <string name="follow_default">デフォルトに従う</string>
+    <string name="follow_profile_value">プロファイルに従う：%1$s</string>
+    <string name="follow_default_value">デフォルトに従う：%1$s</string>
     <string name="follow_system">システムに従う</string>
     <string name="select_joystick_profile">ジョイスティックプロファイルを選択</string>
     <string name="select_performance_profile">周波数プロファイルを選択</string>
@@ -53,9 +55,10 @@
     <string name="performance_balanced">バランス</string>
     <string name="performance_efficient">Eco</string>
     <string name="performance_battery_saver">Ultra eco</string>
-    <string name="performance_policies_unavailable">CPU 周波数ポリシーを利用できません。Root 権限を付与して更新してください。</string>
+    <string name="performance_policies_unavailable">CPU周波数ポリシーを利用できません。Root権限を付与して更新してください。</string>
     <string name="performance_policy_number">cpufreq policy%1$d</string>
     <string name="performance_profile_name">周波数プロファイル名</string>
+    <string name="rename_performance_profile">周波数プロファイル名を変更</string>
     <string name="new_performance_profile">新しい周波数プロファイル</string>
     <string name="add_performance_profile">周波数プロファイルを追加</string>
     <string name="delete_performance_profile">周波数プロファイルを削除</string>
@@ -65,12 +68,14 @@
     <string name="notification_channel_description">現在の4つの制御設定とファン制御エラーを表示します</string>
     <string name="notification_control_summary">ファン：%1$s · スティック：%2$s · ボタン：%3$s · 周波数：%4$s</string>
     <string name="fan_control_fault_title">ファン制御エラー</string>
-    <string name="profile_switch_toast_message">%1$s プロファイルに切り替えました</string>
+    <string name="profile_switch_toast_message">%1$sプロファイルに切り替えました</string>
     <string name="profile_control_off">オフ</string>
 
     <string name="tile_fan_label">ファンカーブ</string>
     <string name="tile_overlay_label">テレメトリー</string>
     <string name="tile_joystick_label">ジョイスティック</string>
+    <string name="tile_ambilight_label">アンビライト</string>
+    <string name="ambilight_brightness">アンビライトの明るさ</string>
     <string name="tile_performance_label">周波数プロファイル</string>
     <string name="tile_button_layout_label">ボタンレイアウト</string>
     <string name="tile_charge_speed_label">充電速度</string>
@@ -79,7 +84,7 @@
     <string name="charge_speed_not_charging">充電していません</string>
     <string name="charge_speed_rapid_toast">急速充電を有効にしました</string>
     <string name="charge_speed_slow_toast">低速充電を有効にしました</string>
-    <string name="charge_speed_root_required">Root 権限が必要です</string>
+    <string name="charge_speed_root_required">Root権限が必要です</string>
     <string name="charge_speed_apply_failed">充電速度を変更できません</string>
     <string name="tile_on">オン</string>
     <string name="tile_off">オフ</string>
@@ -91,21 +96,21 @@
     <string name="battery_short">BAT</string>
     <string name="usb_therm">USB</string>
     <string name="fan_speed">ファン</string>
-    <string name="decrease_fan_speed">ファン速度を 5% 下げる</string>
-    <string name="increase_fan_speed">ファン速度を 5% 上げる</string>
+    <string name="decrease_fan_speed">ファン速度を5%下げる</string>
+    <string name="increase_fan_speed">ファン速度を5%上げる</string>
     <string name="average_short">平均</string>
     <string name="maximum_short">最高</string>
     <string name="not_available">データなし</string>
     <string name="efficiency_cores">高効率コア</string>
     <string name="performance_cores">高性能コア</string>
-    <string name="prime_core">Prime コア</string>
+    <string name="prime_core">Primeコア</string>
     <string name="e_cores">E-cores</string>
     <string name="p_cores">P-cores</string>
     <string name="x_core">X-core</string>
-    <string name="decrease_core_frequency">%1$s の周波数を下げる</string>
-    <string name="increase_core_frequency">%1$s の周波数を上げる</string>
+    <string name="decrease_core_frequency">%1$sの周波数を下げる</string>
+    <string name="increase_core_frequency">%1$sの周波数を上げる</string>
 
-    <string name="thermal_details_title">%1$s 温度の詳細</string>
+    <string name="thermal_details_title">%1$s温度の詳細</string>
     <string name="thermal_average">平均温度</string>
     <string name="thermal_hottest">最高温度</string>
     <string name="all_hotspots">すべてのホットスポット</string>
@@ -127,8 +132,8 @@
     <string name="more_actions">その他の操作</string>
     <string name="select_items_to_export">エクスポートする項目を選択</string>
     <string name="no_items_to_export">エクスポートできる項目がありません</string>
-    <string name="items_import_result">%1$d 件をインポート、%2$d 件失敗</string>
-    <string name="items_export_result">%1$d 件をエクスポート、%2$d 件失敗</string>
+    <string name="items_import_result">%1$d件をインポート、%2$d件失敗</string>
+    <string name="items_export_result">%1$d件をエクスポート、%2$d件失敗</string>
     <string name="data_exported">すべてのデータをエクスポートしました</string>
     <string name="data_imported">データをインポートしました</string>
     <string name="data_transfer_failed">データファイルが無効か、ファイル操作に失敗しました</string>
@@ -144,10 +149,10 @@
     <string name="fan_mode_performance">パフォーマンス</string>
     <string name="fan_mode_custom">カスタム</string>
 
-    <string name="root_notice_message">ファンと CPU パフォーマンスの制御には root 権限が必要です。KernelSU ユーザーは手動で権限を付与する必要があります。通知権限は実行状態の表示にのみ使用され、無効にしても機能には影響しません。</string>
+    <string name="root_notice_message">ファンとCPUパフォーマンスの制御にはRoot権限が必要です。KernelSUユーザーは手動で権限を付与する必要があります。通知権限は実行状態の表示にのみ使用され、無効にしても機能には影響しません。</string>
     <string name="confirm">確認</string>
-    <string name="root_permission">Root 権限</string>
-    <string name="kernelsu_not_found">KernelSU マネージャーが見つかりません</string>
+    <string name="root_permission">Root権限</string>
+    <string name="kernelsu_not_found">KernelSUマネージャーが見つかりません</string>
 
     <string name="press_back_again_to_exit">もう一度戻るを押すと終了します</string>
     <string name="add_button_layout">ボタンレイアウトを追加</string>
@@ -161,13 +166,13 @@
     <string name="button_layout_layout">レイアウト</string>
     <string name="button_layout_m1">M1</string>
     <string name="button_layout_m2">M2</string>
-    <string name="button_layout_summary">%1$s · M1: %2$s · M2: %3$s · トリガー: %4$s</string>
+    <string name="button_layout_summary">%1$s · M1：%2$s · M2：%3$s · トリガー：%4$s</string>
     <string name="trigger_mode_title">トリガーモード</string>
     <string name="trigger_mode_both">両方</string>
     <string name="trigger_mode_analog">アナログ</string>
     <string name="trigger_mode_digital">デジタル</string>
     <string name="trigger_mode_analog_summary">押し込み量に応じたリニア出力</string>
-    <string name="trigger_mode_digital_summary">オン／オフ出力。押下時は 100%</string>
+    <string name="trigger_mode_digital_summary">オン／オフ出力。押下時は100%</string>
     <string name="button_mapping_none">なし</string>
     <string name="button_mapping_home">ホーム</string>
     <string name="button_mapping_select">セレクト</string>
@@ -193,7 +198,7 @@
 
     <string name="github">GitHub</string>
     <string name="github_url">https://github.com/zhucebuliaomax/RetroControl</string>
-    <string name="open_github">GitHub リポジトリを開く</string>
+    <string name="open_github">GitHubリポジトリを開く</string>
 
     <string name="tools_apply_failed">変更の適用に失敗しました</string>
     <string name="tools_reboot_fab">再起動</string>
@@ -208,7 +213,7 @@
     <string name="tools_launcher_unfix_title">ランチャー横画面固定を解除</string>
     <string name="tools_launcher_unfix_footer">縦画面でアプリを切り替える際にアニメーションが横画面表示になる問題を修正します。システムがLauncher3を強制横画面に固定しているため、縦画面でも横向きのアプリ履歴が表示されます。有効化後、即時反映されます。</string>
 
-    <string name="tools_icon_mask_title">アイコンマスク修正</string>
+    <string name="tools_icon_mask_title">アイコンマスクを変更</string>
     <string name="tools_icon_mask_footer">サードパーティランチャーにおけるアプリアイコンの強制円形トリミングを解除します。LineageOS 24ではシステムのアイコンマスクが円形に固定され、円形アイコンが強制的に優先されます。有効化して再起動すると切替可能なシステムアイコンマスクがマウントされ、以降は再起動なしで複数の形状をリアルタイムに切り替えられます。</string>
     <string name="tools_icon_mask_shape_title">アイコン形状</string>
     <string name="tools_icon_mask_shape_dialog_description">サードパーティランチャーに古いキャッシュが残る場合は、ランチャーを開き直してください。</string>
