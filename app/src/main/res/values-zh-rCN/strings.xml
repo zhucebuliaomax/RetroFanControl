@@ -194,7 +194,7 @@
     <string name="button_layout_layout">布局</string>
     <string name="button_layout_m1">左背键（M1）</string>
     <string name="button_layout_m2">右背键（M2）</string>
-    <string name="button_layout_summary">%1$s · 左背键（M1）：%2$s · 右背键（M2）：%3$s · 扳机：%4$s</string>
+    <string name="button_layout_summary">%1$s · M1：%2$s · M2：%3$s · 扳机：%4$s</string>
     <string name="trigger_mode_title">扳机模式</string>
     <string name="trigger_mode_both">两者</string>
     <string name="trigger_mode_analog">模拟</string>

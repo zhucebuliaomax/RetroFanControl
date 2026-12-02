@@ -196,7 +196,7 @@
     <string name="button_layout_layout">レイアウト</string>
     <string name="button_layout_m1">左背面ボタン（M1）</string>
     <string name="button_layout_m2">右背面ボタン（M2）</string>
-    <string name="button_layout_summary">%1$s · 左背面（M1）：%2$s · 右背面（M2）：%3$s · トリガー：%4$s</string>
+    <string name="button_layout_summary">%1$s · M1：%2$s · M2：%3$s · トリガー：%4$s</string>
     <string name="trigger_mode_title">トリガーモード</string>
     <string name="trigger_mode_both">両方</string>
     <string name="trigger_mode_analog">アナログ</string>
