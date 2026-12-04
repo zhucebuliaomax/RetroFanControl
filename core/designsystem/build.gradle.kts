@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.mmax.retrocontrol.designsystem"
+    namespace = "io.github.zhucebuliaomax.retrocontrol.designsystem"
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }

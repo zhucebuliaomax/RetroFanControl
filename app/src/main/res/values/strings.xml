@@ -256,7 +256,7 @@
     <string name="tools_launcher_unfix_footer">Fixes landscape recents animation when switching apps in portrait mode. The system locks Launcher3 to fixed landscape by default, causing portrait app switching to show a landscape recents view. Takes effect immediately.</string>
 
     <string name="tools_icon_mask_title">Change icon mask</string>
-    <string name="tools_icon_mask_footer">Removes forced circular icon cropping for third-party launchers. LineageOS 24 hardcodes a circular system icon mask and prefers round icons. Enabling and rebooting mounts switchable system icon masks, allowing live shape changes without rebooting.</string>
+    <string name="tools_icon_mask_footer">Removes forced circular icon cropping for third-party launchers.</string>
     <string name="tools_icon_mask_shape_title">Icon shape</string>
     <string name="tools_icon_mask_shape_dialog_description">Third-party launchers may need to be reopened to refresh cached icons.</string>
 

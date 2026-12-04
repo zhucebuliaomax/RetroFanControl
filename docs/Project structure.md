@@ -22,7 +22,7 @@ The application does not disable kernel thermal control, change governors or GPU
 
 ## Main application layers
 
-The main source code is under `app/src/main/java/com/mmax/retrocontrol/`.
+The main source code is under `app/src/main/java/io/github/zhucebuliaomax/retrocontrol/`.
 
 | Package | Primary responsibility |
 | --- | --- |
@@ -57,7 +57,7 @@ RP6 button-layout control is also event-driven. `ButtonLayoutProfilePreferences`
 ## Resources and tests
 
 - Localized strings live in each module's `src/main/res/values*` directories.
-- Unit tests live in `app/src/test/java/com/mmax/retrocontrol/`.
+- Unit tests live in `app/src/test/java/io/github/zhucebuliaomax/retrocontrol/`.
 - Device inspection and adaptation instructions are in `docs/FAN_ADAPTATION.md`.
 - Common verification commands:
 

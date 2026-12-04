@@ -1,7 +1,7 @@
 # RetroControl MediaProjection Auto Grant
 
 This KernelSU module grants the `PROJECT_MEDIA` AppOp to
-`com.mmax.retrocontrol`. RetroControl still uses Android's standard
+`io.github.zhucebuliaomax.retrocontrol`. RetroControl still uses Android's standard
 MediaProjection API, but its capture request is approved without displaying
 the confirmation dialog.
 
@@ -15,7 +15,7 @@ the confirmation dialog.
 The current grant is shown by:
 
 ```sh
-su -c 'cmd appops get --user 0 com.mmax.retrocontrol PROJECT_MEDIA'
+su -c 'cmd appops get --user 0 io.github.zhucebuliaomax.retrocontrol PROJECT_MEDIA'
 ```
 
 Expected output contains:

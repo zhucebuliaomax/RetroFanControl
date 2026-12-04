@@ -12,7 +12,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 
-PKG = "com.mmax.retrocontrol"
+PKG = "io.github.zhucebuliaomax.retrocontrol"
 SERVICE = PKG + "/.service.SystemControlService"
 JOURNAL = "/data/user/0/" + PKG + "/shared_prefs/fan_kernel_ownership.xml"
 PROJECT = Path(__file__).resolve().parents[1]

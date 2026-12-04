@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.mmax.retrocontrol.feature.fan"
+    namespace = "io.github.zhucebuliaomax.retrocontrol.feature.fan"
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }

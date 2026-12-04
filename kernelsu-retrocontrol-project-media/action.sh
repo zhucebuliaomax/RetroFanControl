@@ -1,6 +1,6 @@
 #!/system/bin/sh
 
-PACKAGE=com.mmax.retrocontrol
+PACKAGE=io.github.zhucebuliaomax.retrocontrol
 APP_OP=PROJECT_MEDIA
 USER_ID=0
 

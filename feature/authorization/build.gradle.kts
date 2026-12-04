@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.mmax.retrocontrol.feature.authorization"
+    namespace = "io.github.zhucebuliaomax.retrocontrol.feature.authorization"
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }

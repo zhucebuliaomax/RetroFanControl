@@ -1,7 +1,7 @@
 #!/system/bin/sh
 
 MODDIR=${0%/*}
-PACKAGE=com.mmax.retrocontrol
+PACKAGE=io.github.zhucebuliaomax.retrocontrol
 APP_OP=PROJECT_MEDIA
 USER_ID=0
 LOG_FILE="$MODDIR/appop.log"

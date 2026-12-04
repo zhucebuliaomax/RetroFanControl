@@ -4,7 +4,7 @@
 
 RetroControl evaluates two independent curve paths and arbitrates their outputs:
 
-1. The active application fan curve, driven by CPU/GPU hotspot temperature, runs
+1. The active application fan curve, driven by CPU/GPU average temperature, runs
    while the device is interactive and an application curve is enabled.
 2. The USB thermal curve, driven by `usb-therm`, runs independently whenever USB
    thermal control is enabled and external power is connected (both while
@@ -31,12 +31,12 @@ Thermal-zone discovery is dynamic and cached. Zone `type` values are classified 
 
 The application curve uses the hotter of:
 
-- Hotspot average (top 2 hottest sensors) of discovered CPU readings.
-- Hotspot average (top 2 hottest sensors) of discovered GPU readings.
+- Average temperature of discovered CPU readings (`SocThermalMode.AVERAGE`).
+- Average temperature of discovered GPU readings (`SocThermalMode.AVERAGE`).
 
-Using the top-2 hotspot average prevents a single heavily loaded prime core from
-being diluted by cooler cores, while the sliding median filter rejects transient
-spikes. The USB curve and telemetry display both use the same explicit USB
+Using the component-wide average aligns the control input with sustained thermal
+load (and the overlay average readout) while filtering out brief single-core
+boost spikes. The USB curve and telemetry display both use the same explicit USB
 sensor selector (`usb-therm` preferred, then `usb-*`, then first USB reading).
 
 Current application temperature sampling interval is **1 second** during ordinary
@@ -54,13 +54,19 @@ default **4°C start/stop hysteresis** once spinning (below the first curve poin
 the fan holds the first point's output until cooling to `firstPoint - 4°C`,
 then stops). The final point's output is held above the final temperature.
 
-The application and USB paths each have their own `FanResponseController` with:
+The application and USB paths each have their own `FanResponseController` with
+immediate reset when the selected configuration changes, **4°C start/stop
+hysteresis**, and a **4-percentage-point output deadband** (always bypassed when
+crossing 0%):
 
-- A 3-second sliding time window (evicting stale samples without batch-clearing).
-- Median filtering over samples in that window.
-- A 3-percentage-point output deadband (always bypassed when crossing 0%).
-- Asymmetric linear ramping: **2-second** ramp-up and **5-second** ramp-down.
-- Immediate reset when the selected configuration changes.
+- **Application curve (`FanResponseController()`)**:
+  - An **8-second** sliding median window (retaining at least 3 samples so slow
+    3-second below-start polling cannot let single-sample spikes penetrate).
+  - Rate-limited gentle ramping: **2%/second** ramp-up and **2%/second**
+    ramp-down.
+- **USB curve (`FanResponseController.forUsbThermal()`)**:
+  - A **5-second** sliding median window (retaining at least 3 samples).
+  - Rate-limited ramping: **4%/second** ramp-up and **2%/second** ramp-down.
 
 ## USB overheat slow-charging linkage
 

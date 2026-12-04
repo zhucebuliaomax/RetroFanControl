@@ -242,7 +242,7 @@
     <string name="tools_launcher_unfix_footer">修复竖屏切换后台时动画显示横屏的问题。系统默认将Launcher3锁定为强制横屏，导致竖屏切后台仍显示横屏多任务界面。开启后立即生效。</string>
 
     <string name="tools_icon_mask_title">修改图标遮罩</string>
-    <string name="tools_icon_mask_footer">解除系统对第三方启动器图标的强制圆形裁切。LineageOS 24将系统图标遮罩写死为圆形并强制优先使用圆形图标。开启并重启后会挂载可切换的系统图标遮罩，之后无需重启即可实时切换多种形状。</string>
+    <string name="tools_icon_mask_footer">解除系统对第三方启动器图标的强制圆形裁切。</string>
     <string name="tools_icon_mask_shape_title">图标形状</string>
     <string name="tools_icon_mask_shape_dialog_description">切换后如第三方启动器仍有缓存图标，重新打开启动器即可刷新。</string>
 

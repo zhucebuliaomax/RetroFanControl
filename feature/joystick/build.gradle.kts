@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.mmax.retrocontrol.feature.joystick"
+    namespace = "io.github.zhucebuliaomax.retrocontrol.feature.joystick"
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }

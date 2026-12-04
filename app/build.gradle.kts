@@ -110,11 +110,11 @@ abstract class GenerateBundledDefaultConfig : DefaultTask() {
             }
         }.joinToString("\n")
         val output = outputDirectory.file(
-            "com/mmax/retrocontrol/data/BundledDefaultConfig.kt"
+            "io/github/zhucebuliaomax/retrocontrol/data/BundledDefaultConfig.kt"
         ).get().asFile
         output.parentFile.mkdirs()
         output.writeText(
-            """package com.mmax.retrocontrol.data
+            """package io.github.zhucebuliaomax.retrocontrol.data
 
 /** Generated from config/default/RetroControl-data.json. Do not edit. */
 internal object BundledDefaultConfig {
@@ -175,7 +175,7 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "com.mmax.retrocontrol"
+    namespace = "io.github.zhucebuliaomax.retrocontrol"
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }
@@ -192,7 +192,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.mmax.retrocontrol"
+        applicationId = "io.github.zhucebuliaomax.retrocontrol"
         minSdk = 26
         targetSdk = 37
         versionCode = 20043
