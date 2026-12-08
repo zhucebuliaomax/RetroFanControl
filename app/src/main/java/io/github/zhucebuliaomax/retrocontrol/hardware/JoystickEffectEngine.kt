@@ -23,6 +23,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.nio.ByteBuffer
 import java.util.Random
 import kotlin.math.abs
 import kotlin.math.sin
@@ -41,6 +42,65 @@ internal fun isBrightnessOnlyUpdate(
         previous.brightness != next.brightness
 }
 
+internal fun hsvToPackedRgb(
+    hue: Float,
+    saturation: Float = 1f,
+    value: Float = 1f,
+): Int {
+    val normalizedHue = (hue % 360f + 360f) % 360f
+    val chroma = value * saturation
+    val x = chroma * (1f - abs((normalizedHue / 60f) % 2f - 1f))
+    val offset = value - chroma
+    val r: Float
+    val g: Float
+    val b: Float
+    when {
+        normalizedHue < 60f -> {
+            r = chroma
+            g = x
+            b = 0f
+        }
+        normalizedHue < 120f -> {
+            r = x
+            g = chroma
+            b = 0f
+        }
+        normalizedHue < 180f -> {
+            r = 0f
+            g = chroma
+            b = x
+        }
+        normalizedHue < 240f -> {
+            r = 0f
+            g = x
+            b = chroma
+        }
+        normalizedHue < 300f -> {
+            r = x
+            g = 0f
+            b = chroma
+        }
+        else -> {
+            r = chroma
+            g = 0f
+            b = x
+        }
+    }
+    val red = ((r + offset) * 255f).toInt().coerceIn(0, 255)
+    val green = ((g + offset) * 255f).toInt().coerceIn(0, 255)
+    val blue = ((b + offset) * 255f).toInt().coerceIn(0, 255)
+    return (red shl 16) or (green shl 8) or blue
+}
+
+private fun packRgb(red: Int, green: Int, blue: Int): Int =
+    (red.coerceIn(0, 255) shl 16) or (green.coerceIn(0, 255) shl 8) or blue.coerceIn(0, 255)
+
+private fun unpackRed(rgb: Int): Int = (rgb ushr 16) and 0xFF
+
+private fun unpackGreen(rgb: Int): Int = (rgb ushr 8) and 0xFF
+
+private fun unpackBlue(rgb: Int): Int = rgb and 0xFF
+
 /** Owns the currently resolved joystick effect inside RetroControl's service scope. */
 class JoystickEffectEngine(
     private val context: Context,
@@ -49,7 +109,8 @@ class JoystickEffectEngine(
     private data class BrightnessWriteTarget(
         val brightness: Int,
         val sessionToken: Long,
-        val staticColor: Triple<Int, Int, Int>? = null,
+        val hasStaticColor: Boolean = false,
+        val staticColorRgb: Int = 0,
     )
 
     private var effectJob: Job? = null
@@ -95,7 +156,8 @@ class JoystickEffectEngine(
                 when (targetProfile.mode) {
                     JoystickRgbMode.STATIC -> scheduleBrightnessWrite(
                         brightness = targetProfile.brightness,
-                        staticColor = Triple(
+                        hasStaticColor = true,
+                        staticColorRgb = packRgb(
                             targetProfile.red,
                             targetProfile.green,
                             targetProfile.blue,
@@ -160,8 +222,13 @@ class JoystickEffectEngine(
             scope.launch {
                 val current = activeProfile
                 if (!suspended && current?.mode == JoystickRgbMode.THERMAL) {
-                    val (red, green, blue) = thermalColor(snapshot.controlTempC.toInt())
-                    JoystickRgbController.setAll(red, green, blue, current.brightness)
+                    val rgb = thermalColor(snapshot.controlTempC.toInt())
+                    JoystickRgbController.setAll(
+                        unpackRed(rgb),
+                        unpackGreen(rgb),
+                        unpackBlue(rgb),
+                        current.brightness,
+                    )
                 }
             }
         }
@@ -187,6 +254,7 @@ class JoystickEffectEngine(
         CoroutineScope(Dispatchers.IO).launch {
             if (JoystickRgbController.currentSession() == session) {
                 JoystickRgbController.turnOff()
+                JoystickRgbController.closeWriter()
             }
         }
     }
@@ -271,12 +339,14 @@ class JoystickEffectEngine(
 
     private fun scheduleBrightnessWrite(
         brightness: Int,
-        staticColor: Triple<Int, Int, Int>? = null,
+        hasStaticColor: Boolean = false,
+        staticColorRgb: Int = 0,
     ) {
         val target = BrightnessWriteTarget(
             brightness = brightness,
             sessionToken = JoystickRgbController.currentSession(),
-            staticColor = staticColor,
+            hasStaticColor = hasStaticColor,
+            staticColorRgb = staticColorRgb,
         )
         synchronized(pendingBrightnessLock) {
             pendingBrightnessTarget = target
@@ -291,12 +361,11 @@ class JoystickEffectEngine(
                     if (suspended || next.sessionToken != JoystickRgbController.currentSession()) {
                         break
                     }
-                    val color = next.staticColor
-                    if (color != null) {
+                    if (next.hasStaticColor) {
                         JoystickRgbController.setAll(
-                            color.first,
-                            color.second,
-                            color.third,
+                            unpackRed(next.staticColorRgb),
+                            unpackGreen(next.staticColorRgb),
+                            unpackBlue(next.staticColorRgb),
                             next.brightness,
                             sessionToken = next.sessionToken,
                         )
@@ -315,10 +384,17 @@ class JoystickEffectEngine(
         captureRequired = false
         when (profile.mode) {
             JoystickRgbMode.OFF -> scope.launch { JoystickRgbController.turnOff() }
-            JoystickRgbMode.STATIC -> effectJob = scope.launch {
-                JoystickRgbController.setAll(
-                    profile.red, profile.green, profile.blue, profile.brightness,
-                )
+            JoystickRgbMode.STATIC -> {
+                val ledSession = JoystickRgbController.currentSession()
+                effectJob = scope.launch {
+                    JoystickRgbController.setAll(
+                        profile.red,
+                        profile.green,
+                        profile.blue,
+                        profile.brightness,
+                        sessionToken = ledSession,
+                    )
+                }
             }
             JoystickRgbMode.RAINBOW -> rotatingRainbow(profile)
             JoystickRgbMode.BREATHE -> breathe(profile)
@@ -336,17 +412,19 @@ class JoystickEffectEngine(
     }
 
     private fun rotatingRainbow(profile: JoystickProfile) {
+        val ledSession = JoystickRgbController.currentSession()
         effectJob = scope.launch {
             var hue = 0f
             var nextFrameAt = SystemClock.elapsedRealtime()
-            val phases = listOf(0f, 270f, 180f, 90f, 180f, 90f, 0f, 270f)
+            val frame = JoystickFrameBuffer()
             while (isActive) {
                 val brightness = currentBrightness(profile)
-                val states = JoystickRgbController.ledPaths.mapIndexed { index, path ->
-                    val (red, green, blue) = hsvToRgb((hue + phases[index]) % 360f)
-                    path to ledState(red, green, blue, brightness)
-                }.toMap()
-                JoystickRgbController.applyFrame(states)
+                frame.clear()
+                for (index in 0 until JoystickFrameBuffer.LED_COUNT) {
+                    val rgb = hsvToPackedRgb((hue + RAINBOW_PHASES[index]) % 360f)
+                    frame.set(index, unpackRed(rgb), unpackGreen(rgb), unpackBlue(rgb), brightness)
+                }
+                JoystickRgbController.applyFrame(frame, sessionToken = ledSession)
                 hue = (hue - RAINBOW_DEGREES_PER_FRAME + 360f) % 360f
                 nextFrameAt += RAINBOW_FRAME_INTERVAL_MS
                 val remainingMs = nextFrameAt - SystemClock.elapsedRealtime()
@@ -360,6 +438,7 @@ class JoystickEffectEngine(
     }
 
     private fun breathe(profile: JoystickProfile) {
+        val ledSession = JoystickRgbController.currentSession()
         effectJob = scope.launch {
             var progress = 0.1f
             var increment = 0.05f
@@ -369,6 +448,7 @@ class JoystickEffectEngine(
                     profile.green,
                     profile.blue,
                     (currentBrightness(profile) * progress).toInt(),
+                    sessionToken = ledSession,
                 )
                 progress += increment
                 if (progress >= 1f) {
@@ -395,22 +475,36 @@ class JoystickEffectEngine(
     }
 
     private fun applyBatteryColor(profile: JoystickProfile, percent: Int) {
-        val (red, green, blue) = batteryColor(percent)
-        JoystickRgbController.setAll(red, green, blue, profile.brightness)
+        val rgb = batteryColor(percent)
+        JoystickRgbController.setAll(
+            unpackRed(rgb),
+            unpackGreen(rgb),
+            unpackBlue(rgb),
+            profile.brightness,
+        )
     }
 
     private fun thermal(@Suppress("UNUSED_PARAMETER") profile: JoystickProfile) = Unit
 
     private fun wave(profile: JoystickProfile) {
+        val ledSession = JoystickRgbController.currentSession()
         effectJob = scope.launch {
             var hue = 0f
+            val frame = JoystickFrameBuffer()
             while (isActive) {
                 val brightness = currentBrightness(profile)
-                val states = sequentialPaths.mapIndexed { index, path ->
-                    val (red, green, blue) = hsvToRgb((hue + index * 45f) % 360f)
-                    path to ledState(red, green, blue, brightness)
-                }.toMap()
-                JoystickRgbController.applyFrame(states)
+                frame.clear()
+                for (index in sequentialIndices.indices) {
+                    val rgb = hsvToPackedRgb((hue + index * 45f) % 360f)
+                    frame.set(
+                        sequentialIndices[index],
+                        unpackRed(rgb),
+                        unpackGreen(rgb),
+                        unpackBlue(rgb),
+                        brightness,
+                    )
+                }
+                JoystickRgbController.applyFrame(frame, sessionToken = ledSession)
                 hue = (hue + 3f) % 360f
                 delay(100L)
             }
@@ -418,11 +512,18 @@ class JoystickEffectEngine(
     }
 
     private fun colorCycle(profile: JoystickProfile) {
+        val ledSession = JoystickRgbController.currentSession()
         effectJob = scope.launch {
             var hue = 0f
             while (isActive) {
-                val (red, green, blue) = hsvToRgb(hue)
-                JoystickRgbController.setAll(red, green, blue, currentBrightness(profile))
+                val rgb = hsvToPackedRgb(hue)
+                JoystickRgbController.setAll(
+                    unpackRed(rgb),
+                    unpackGreen(rgb),
+                    unpackBlue(rgb),
+                    currentBrightness(profile),
+                    sessionToken = ledSession,
+                )
                 hue = (hue + 1f) % 360f
                 delay(120L)
             }
@@ -430,12 +531,15 @@ class JoystickEffectEngine(
     }
 
     private fun meteor(profile: JoystickProfile) {
+        val ledSession = JoystickRgbController.currentSession()
         effectJob = scope.launch {
             var head = 0
+            val frame = JoystickFrameBuffer()
             while (isActive) {
                 val baseBrightness = currentBrightness(profile)
-                val states = sequentialPaths.mapIndexed { index, path ->
-                    val distance = (head - index + sequentialPaths.size) % sequentialPaths.size
+                frame.clear()
+                for (index in sequentialIndices.indices) {
+                    val distance = (head - index + sequentialIndices.size) % sequentialIndices.size
                     val brightness = when (distance) {
                         0 -> baseBrightness
                         1 -> (baseBrightness * 0.6f).toInt()
@@ -443,50 +547,63 @@ class JoystickEffectEngine(
                         3 -> (baseBrightness * 0.1f).toInt()
                         else -> 0
                     }
-                    path to ledState(profile.red, profile.green, profile.blue, brightness)
-                }.toMap()
-                JoystickRgbController.applyFrame(states)
-                head = (head + 1) % sequentialPaths.size
+                    frame.set(
+                        sequentialIndices[index],
+                        profile.red,
+                        profile.green,
+                        profile.blue,
+                        brightness,
+                    )
+                }
+                JoystickRgbController.applyFrame(frame, sessionToken = ledSession)
+                head = (head + 1) % sequentialIndices.size
                 delay(120L)
             }
         }
     }
 
     private fun fire(profile: JoystickProfile) {
+        val ledSession = JoystickRgbController.currentSession()
         effectJob = scope.launch {
             val random = Random()
+            val frame = JoystickFrameBuffer()
             while (isActive) {
                 val baseBrightness = currentBrightness(profile)
-                val states = JoystickRgbController.ledPaths.associateWith {
-                    ledState(
+                frame.clear()
+                for (index in 0 until JoystickFrameBuffer.LED_COUNT) {
+                    frame.set(
+                        index,
                         200 + random.nextInt(56),
                         random.nextInt(120),
                         random.nextInt(20),
                         (baseBrightness * (0.4f + random.nextFloat() * 0.6f)).toInt(),
                     )
                 }
-                JoystickRgbController.applyFrame(states)
+                JoystickRgbController.applyFrame(frame, sessionToken = ledSession)
                 delay(100L + random.nextInt(60))
             }
         }
     }
 
     private fun aurora(profile: JoystickProfile) {
+        val ledSession = JoystickRgbController.currentSession()
         effectJob = scope.launch {
             var time = 0f
+            val frame = JoystickFrameBuffer()
             while (isActive) {
                 val baseBrightness = currentBrightness(profile)
-                val states = JoystickRgbController.ledPaths.mapIndexed { index, path ->
+                frame.clear()
+                for (index in 0 until JoystickFrameBuffer.LED_COUNT) {
                     val phase = time + index * 0.8f
                     val hue = 120f + 120f * sin(phase.toDouble()).toFloat()
-                    val (red, green, blue) = hsvToRgb(hue.coerceIn(0f, 359f), 0.8f)
+                    val rgb = hsvToPackedRgb(hue.coerceIn(0f, 359f), 0.8f)
                     val brightness = (
                         baseBrightness *
                             (0.5f + 0.5f * sin((phase * 0.7f).toDouble()).toFloat())
                         ).toInt()
-                    path to ledState(red, green, blue, brightness)
-                }.toMap()
-                JoystickRgbController.applyFrame(states)
+                    frame.set(index, unpackRed(rgb), unpackGreen(rgb), unpackBlue(rgb), brightness)
+                }
+                JoystickRgbController.applyFrame(frame, sessionToken = ledSession)
                 time += 0.05f
                 delay(100L)
             }
@@ -494,20 +611,24 @@ class JoystickEffectEngine(
     }
 
     private fun ocean(profile: JoystickProfile) {
+        val ledSession = JoystickRgbController.currentSession()
         effectJob = scope.launch {
             var time = 0f
+            val frame = JoystickFrameBuffer()
             while (isActive) {
                 val baseBrightness = currentBrightness(profile)
-                val states = JoystickRgbController.ledPaths.mapIndexed { index, path ->
+                frame.clear()
+                for (index in 0 until JoystickFrameBuffer.LED_COUNT) {
                     val wave = sin((time + index * 0.9f).toDouble()).toFloat()
-                    path to ledState(
+                    frame.set(
+                        index,
                         0,
                         (80 + 80 * wave).toInt(),
                         (180 + 75 * wave).toInt(),
                         (baseBrightness * (0.3f + 0.7f * ((wave + 1f) / 2f))).toInt(),
                     )
-                }.toMap()
-                JoystickRgbController.applyFrame(states)
+                }
+                JoystickRgbController.applyFrame(frame, sessionToken = ledSession)
                 time += 0.08f
                 delay(100L)
             }
@@ -515,23 +636,36 @@ class JoystickEffectEngine(
     }
 
     private fun starlight(profile: JoystickProfile) {
+        val ledSession = JoystickRgbController.currentSession()
         effectJob = scope.launch {
             val random = Random()
+            val frame = JoystickFrameBuffer()
             while (isActive) {
                 val baseBrightness = currentBrightness(profile)
-                val states = sequentialPaths.associateWith {
+                frame.clear()
+                for (index in sequentialIndices.indices) {
+                    val ledIndex = sequentialIndices[index]
                     val twinkle = random.nextFloat()
                     if (twinkle > 0.6f) {
-                        val (red, green, blue) = hsvToRgb(random.nextFloat() * 360f, 0.2f)
-                        ledState(red, green, blue, baseBrightness)
+                        val rgb = hsvToPackedRgb(random.nextFloat() * 360f, 0.2f)
+                        frame.set(
+                            ledIndex,
+                            unpackRed(rgb),
+                            unpackGreen(rgb),
+                            unpackBlue(rgb),
+                            baseBrightness,
+                        )
                     } else {
-                        ledState(
-                            200, 200, 255,
+                        frame.set(
+                            ledIndex,
+                            200,
+                            200,
+                            255,
                             (baseBrightness * twinkle * 0.3f).toInt(),
                         )
                     }
                 }
-                JoystickRgbController.applyFrame(states)
+                JoystickRgbController.applyFrame(frame, sessionToken = ledSession)
                 delay(100L + random.nextInt(100))
             }
         }
@@ -631,57 +765,101 @@ class JoystickEffectEngine(
                     runCatching { display?.release() }
                     return@launch
                 }
-                val smoothedColors = arrayOfNulls<Triple<Float, Float, Float>>(8)
-                val previousColors = arrayOfNulls<Triple<Int, Int, Int>>(8)
+                val smoothedRgb = FloatArray(JoystickFrameBuffer.LED_COUNT * 3)
+                val previousRgb = IntArray(JoystickFrameBuffer.LED_COUNT * 3)
+                val hasPrevious = BooleanArray(JoystickFrameBuffer.LED_COUNT)
+                val hsvScratch = FloatArray(3)
+                val frame = JoystickFrameBuffer()
                 var lastFrameAt = 0L
                 reader.setOnImageAvailableListener({ availableReader ->
                     val image = runCatching { availableReader.acquireLatestImage() }.getOrNull()
                         ?: return@setOnImageAvailableListener
-                    val states = try {
+                    val hasUpdates = try {
                         val now = SystemClock.elapsedRealtime()
                         if (now - lastFrameAt < AMBILIGHT_FRAME_INTERVAL_MS) {
                             return@setOnImageAvailableListener
                         }
                         lastFrameAt = now
                         val plane = image.planes[0]
-                        val nextStates = mutableMapOf<String, JoystickLedState>()
+                        val buffer = plane.buffer
+                        val rowStride = plane.rowStride
+                        val pixelStride = plane.pixelStride
                         val zones = ambilightZones(ambilightLeftStickLayout)
-                        zones.forEachIndexed { index, zone ->
-                            val sampledColor = averageZoneColor(plane, zone)
-                            val target = enhanceLowSaturation(sampledColor)
-                            val smoothed = smoothColor(smoothedColors[index], target)
-                            smoothedColors[index] = smoothed
-                            val smoothedTarget = Triple(
-                                smoothed.first.toInt(),
-                                smoothed.second.toInt(),
-                                smoothed.third.toInt(),
-                            )
-                            val output = previousColors[index]?.let { previous ->
-                                limitColorChange(
-                                    previous,
-                                    smoothedTarget,
-                                    AMBILIGHT_MAX_CHANNEL_STEP,
+                        val brightness = activeProfile?.brightness ?: profile.brightness
+                        frame.clear()
+                        for (index in zones.indices) {
+                            val zone = zones[index]
+                            val sampledRgb = averageZoneColor(buffer, rowStride, pixelStride, zone)
+                            val targetRgb = enhanceLowSaturation(sampledRgb, hsvScratch)
+                            val targetR = unpackRed(targetRgb)
+                            val targetG = unpackGreen(targetRgb)
+                            val targetB = unpackBlue(targetRgb)
+                            val base = index * 3
+                            val smoothR: Float
+                            val smoothG: Float
+                            val smoothB: Float
+                            if (!hasPrevious[index]) {
+                                smoothR = targetR.toFloat()
+                                smoothG = targetG.toFloat()
+                                smoothB = targetB.toFloat()
+                            } else {
+                                smoothR = smoothedRgb[base] +
+                                    (targetR - smoothedRgb[base]) * AMBILIGHT_SMOOTHING_ALPHA
+                                smoothG = smoothedRgb[base + 1] +
+                                    (targetG - smoothedRgb[base + 1]) * AMBILIGHT_SMOOTHING_ALPHA
+                                smoothB = smoothedRgb[base + 2] +
+                                    (targetB - smoothedRgb[base + 2]) * AMBILIGHT_SMOOTHING_ALPHA
+                            }
+                            smoothedRgb[base] = smoothR
+                            smoothedRgb[base + 1] = smoothG
+                            smoothedRgb[base + 2] = smoothB
+                            val smoothedTargetR = smoothR.toInt()
+                            val smoothedTargetG = smoothG.toInt()
+                            val smoothedTargetB = smoothB.toInt()
+                            val outR: Int
+                            val outG: Int
+                            val outB: Int
+                            val changed: Boolean
+                            if (!hasPrevious[index]) {
+                                outR = smoothedTargetR
+                                outG = smoothedTargetG
+                                outB = smoothedTargetB
+                                changed = true
+                            } else {
+                                val prevR = previousRgb[base]
+                                val prevG = previousRgb[base + 1]
+                                val prevB = previousRgb[base + 2]
+                                outR = smoothedTargetR.coerceIn(
+                                    prevR - AMBILIGHT_MAX_CHANNEL_STEP,
+                                    prevR + AMBILIGHT_MAX_CHANNEL_STEP,
                                 )
-                            } ?: smoothedTarget
-                            if (output != previousColors[index]) {
-                                nextStates[zone.path] = ledState(
-                                    output.first,
-                                    output.second,
-                                    output.third,
-                                    activeProfile?.brightness ?: profile.brightness,
+                                outG = smoothedTargetG.coerceIn(
+                                    prevG - AMBILIGHT_MAX_CHANNEL_STEP,
+                                    prevG + AMBILIGHT_MAX_CHANNEL_STEP,
                                 )
-                                previousColors[index] = output
+                                outB = smoothedTargetB.coerceIn(
+                                    prevB - AMBILIGHT_MAX_CHANNEL_STEP,
+                                    prevB + AMBILIGHT_MAX_CHANNEL_STEP,
+                                )
+                                changed = outR != prevR || outG != prevG || outB != prevB
+                            }
+                            if (changed) {
+                                frame.set(zone.ledIndex, outR, outG, outB, brightness)
+                                previousRgb[base] = outR
+                                previousRgb[base + 1] = outG
+                                previousRgb[base + 2] = outB
+                                hasPrevious[index] = true
                             }
                         }
-                        nextStates
+                        !frame.isEmpty()
                     } catch (error: Exception) {
                         Log.w(TAG, "Failed to sample Ambilight frame", error)
                         return@setOnImageAvailableListener
                     } finally {
                         image.close()
                     }
-                    if (states.isNotEmpty()) {
-                        JoystickRgbController.applyFrame(states, sessionToken = ledSession)
+                    if (hasUpdates) {
+                        JoystickRgbController.applyFrame(frame, sessionToken = ledSession)
                     }
                 }, handler)
                 while (isActive) delay(1_000L)
@@ -700,38 +878,45 @@ class JoystickEffectEngine(
 
     private fun ambilightZones(
         layout: AmbilightPreferences.LeftStickLayout,
-    ): List<AmbilightZone> = when (layout) {
+    ): Array<AmbilightZone> = when (layout) {
         AmbilightPreferences.LeftStickLayout.UPPER -> AMBILIGHT_UPPER_STICK_ZONES
         AmbilightPreferences.LeftStickLayout.LOWER -> AMBILIGHT_LOWER_STICK_ZONES
     }
 
     private fun averageZoneColor(
-        plane: android.media.Image.Plane,
+        buffer: ByteBuffer,
+        rowStride: Int,
+        pixelStride: Int,
         zone: AmbilightZone,
-    ): Triple<Int, Int, Int> {
+    ): Int {
         var red = 0
         var green = 0
         var blue = 0
-        repeat(AMBILIGHT_ZONE_SIZE) { row ->
-            repeat(AMBILIGHT_ZONE_SIZE) { column ->
-                val offset = (zone.y + row) * plane.rowStride +
-                    (zone.x + column) * plane.pixelStride
-                red += plane.buffer.get(offset).toInt() and 0xff
-                green += plane.buffer.get(offset + 1).toInt() and 0xff
-                blue += plane.buffer.get(offset + 2).toInt() and 0xff
+        for (row in 0 until AMBILIGHT_ZONE_SIZE) {
+            val rowOffset = (zone.y + row) * rowStride
+            for (column in 0 until AMBILIGHT_ZONE_SIZE) {
+                val offset = rowOffset + (zone.x + column) * pixelStride
+                red += buffer.get(offset).toInt() and 0xff
+                green += buffer.get(offset + 1).toInt() and 0xff
+                blue += buffer.get(offset + 2).toInt() and 0xff
             }
         }
         val sampleCount = AMBILIGHT_ZONE_SIZE * AMBILIGHT_ZONE_SIZE
-        return Triple(red / sampleCount, green / sampleCount, blue / sampleCount)
+        return packRgb(red / sampleCount, green / sampleCount, blue / sampleCount)
     }
 
     private fun enhanceLowSaturation(
-        color: Triple<Int, Int, Int>,
-    ): Triple<Int, Int, Int> {
-        val hsv = FloatArray(3)
-        android.graphics.Color.RGBToHSV(color.first, color.second, color.third, hsv)
-        val saturation = hsv[1]
-        if (saturation <= AMBILIGHT_MIN_RELIABLE_SATURATION) return color
+        packedRgb: Int,
+        hsvScratch: FloatArray,
+    ): Int {
+        android.graphics.Color.RGBToHSV(
+            unpackRed(packedRgb),
+            unpackGreen(packedRgb),
+            unpackBlue(packedRgb),
+            hsvScratch,
+        )
+        val saturation = hsvScratch[1]
+        if (saturation <= AMBILIGHT_MIN_RELIABLE_SATURATION) return packedRgb
         val mappedSaturation = if (saturation < AMBILIGHT_SATURATION_THRESHOLD) {
             AMBILIGHT_MAPPED_MIN_SATURATION +
                 saturation / AMBILIGHT_SATURATION_THRESHOLD *
@@ -743,102 +928,56 @@ class JoystickEffectEngine(
             (saturation - AMBILIGHT_MIN_RELIABLE_SATURATION) /
                 (AMBILIGHT_FULL_HUE_CONFIDENCE - AMBILIGHT_MIN_RELIABLE_SATURATION)
             ).coerceIn(0f, 1f)
-        return hsvToRgb(
-            hue = hsv[0],
+        return hsvToPackedRgb(
+            hue = hsvScratch[0],
             saturation = saturation + (mappedSaturation - saturation) * confidence,
-            value = hsv[2],
+            value = hsvScratch[2],
         )
     }
 
-    private fun smoothColor(
-        previous: Triple<Float, Float, Float>?,
-        target: Triple<Int, Int, Int>,
-    ): Triple<Float, Float, Float> {
-        if (previous == null) {
-            return Triple(target.first.toFloat(), target.second.toFloat(), target.third.toFloat())
-        }
-        fun smooth(previousChannel: Float, targetChannel: Int): Float =
-            previousChannel + (targetChannel - previousChannel) * AMBILIGHT_SMOOTHING_ALPHA
-        return Triple(
-            smooth(previous.first, target.first),
-            smooth(previous.second, target.second),
-            smooth(previous.third, target.third),
+    private fun batteryColor(percent: Int): Int = when {
+        percent >= 100 -> packRgb(0, 255, 0)
+        percent >= 50 -> lerpRgb(
+            packRgb(255, 190, 0),
+            packRgb(0, 255, 0),
+            (percent - 50) / 50f,
         )
-    }
-
-    private fun limitColorChange(
-        previous: Triple<Int, Int, Int>,
-        target: Triple<Int, Int, Int>,
-        maxStep: Int,
-    ): Triple<Int, Int, Int> {
-        fun limit(previousChannel: Int, targetChannel: Int): Int =
-            targetChannel.coerceIn(previousChannel - maxStep, previousChannel + maxStep)
-        return Triple(
-            limit(previous.first, target.first),
-            limit(previous.second, target.second),
-            limit(previous.third, target.third),
+        percent >= 0 -> lerpRgb(
+            packRgb(255, 0, 0),
+            packRgb(255, 190, 0),
+            percent / 50f,
         )
+        else -> packRgb(255, 0, 0)
     }
 
-    private fun ledState(
-        red: Int,
-        green: Int,
-        blue: Int,
-        brightness: Int,
-    ): JoystickLedState = JoystickLedState(red, green, blue, brightness).normalized()
-
-    private fun batteryColor(percent: Int): Triple<Int, Int, Int> = when {
-        percent >= 100 -> Triple(0, 255, 0)
-        percent >= 50 -> lerp(
-            Triple(255, 190, 0), Triple(0, 255, 0), (percent - 50) / 50f,
+    private fun thermalColor(temp: Int): Int = when {
+        temp <= 35 -> packRgb(0, 80, 255)
+        temp <= 55 -> lerpRgb(
+            packRgb(0, 80, 255),
+            packRgb(255, 140, 0),
+            (temp - 35) / 20f,
         )
-        percent >= 0 -> lerp(Triple(255, 0, 0), Triple(255, 190, 0), percent / 50f)
-        else -> Triple(255, 0, 0)
+        temp <= 75 -> lerpRgb(
+            packRgb(255, 140, 0),
+            packRgb(160, 0, 0),
+            (temp - 55) / 20f,
+        )
+        else -> packRgb(160, 0, 0)
     }
 
-    private fun thermalColor(temp: Int): Triple<Int, Int, Int> = when {
-        temp <= 35 -> Triple(0, 80, 255)
-        temp <= 55 -> lerp(Triple(0, 80, 255), Triple(255, 140, 0), (temp - 35) / 20f)
-        temp <= 75 -> lerp(Triple(255, 140, 0), Triple(160, 0, 0), (temp - 55) / 20f)
-        else -> Triple(160, 0, 0)
-    }
-
-    private fun lerp(
-        first: Triple<Int, Int, Int>,
-        second: Triple<Int, Int, Int>,
+    private fun lerpRgb(
+        first: Int,
+        second: Int,
         fraction: Float,
-    ): Triple<Int, Int, Int> {
+    ): Int {
         val amount = fraction.coerceIn(0f, 1f)
-        fun channel(start: Int, end: Int) = (start + (end - start) * amount).toInt()
-        return Triple(
-            channel(first.first, second.first),
-            channel(first.second, second.second),
-            channel(first.third, second.third),
-        )
-    }
-
-    private fun hsvToRgb(
-        hue: Float,
-        saturation: Float = 1f,
-        value: Float = 1f,
-    ): Triple<Int, Int, Int> {
-        val normalizedHue = (hue % 360f + 360f) % 360f
-        val chroma = value * saturation
-        val x = chroma * (1f - abs((normalizedHue / 60f) % 2f - 1f))
-        val offset = value - chroma
-        val (red, green, blue) = when {
-            normalizedHue < 60f -> Triple(chroma, x, 0f)
-            normalizedHue < 120f -> Triple(x, chroma, 0f)
-            normalizedHue < 180f -> Triple(0f, chroma, x)
-            normalizedHue < 240f -> Triple(0f, x, chroma)
-            normalizedHue < 300f -> Triple(x, 0f, chroma)
-            else -> Triple(chroma, 0f, x)
-        }
-        return Triple(
-            ((red + offset) * 255).toInt().coerceIn(0, 255),
-            ((green + offset) * 255).toInt().coerceIn(0, 255),
-            ((blue + offset) * 255).toInt().coerceIn(0, 255),
-        )
+        val r1 = unpackRed(first)
+        val g1 = unpackGreen(first)
+        val b1 = unpackBlue(first)
+        val r = (r1 + (unpackRed(second) - r1) * amount).toInt()
+        val g = (g1 + (unpackGreen(second) - g1) * amount).toInt()
+        val b = (b1 + (unpackBlue(second) - b1) * amount).toInt()
+        return packRgb(r, g, b)
     }
 
     companion object {
@@ -853,6 +992,8 @@ class JoystickEffectEngine(
         private const val AMBILIGHT_FULL_HUE_CONFIDENCE = 0.08f
         private const val AMBILIGHT_MAPPED_MIN_SATURATION = 0.25f
         private const val AMBILIGHT_SATURATION_THRESHOLD = 0.75f
+        private val RAINBOW_PHASES = floatArrayOf(0f, 270f, 180f, 90f, 180f, 90f, 0f, 270f)
+
         @Volatile
         var mediaProjectionActive = false
             private set
@@ -860,36 +1001,29 @@ class JoystickEffectEngine(
         @Volatile
         var captureRequired = false
             private set
-        private data class AmbilightZone(val path: String, val x: Int, val y: Int)
-        private val AMBILIGHT_UPPER_STICK_ZONES = listOf(
-            AmbilightZone("/sys/class/leds/left:stick:0", 1, 1),
-            AmbilightZone("/sys/class/leds/left:stick:3", 4, 1),
-            AmbilightZone("/sys/class/leds/left:stick:1", 1, 4),
-            AmbilightZone("/sys/class/leds/left:stick:2", 4, 4),
-            AmbilightZone("/sys/class/leds/right:stick:2", 10, 3),
-            AmbilightZone("/sys/class/leds/right:stick:1", 13, 3),
-            AmbilightZone("/sys/class/leds/right:stick:3", 10, 6),
-            AmbilightZone("/sys/class/leds/right:stick:0", 13, 6),
+
+        private data class AmbilightZone(val ledIndex: Int, val x: Int, val y: Int)
+
+        private val AMBILIGHT_UPPER_STICK_ZONES = arrayOf(
+            AmbilightZone(0, 1, 1),
+            AmbilightZone(3, 4, 1),
+            AmbilightZone(1, 1, 4),
+            AmbilightZone(2, 4, 4),
+            AmbilightZone(6, 10, 3),
+            AmbilightZone(5, 13, 3),
+            AmbilightZone(7, 10, 6),
+            AmbilightZone(4, 13, 6),
         )
-        private val AMBILIGHT_LOWER_STICK_ZONES = listOf(
-            AmbilightZone("/sys/class/leds/left:stick:0", 1, 3),
-            AmbilightZone("/sys/class/leds/left:stick:3", 4, 3),
-            AmbilightZone("/sys/class/leds/left:stick:1", 1, 6),
-            AmbilightZone("/sys/class/leds/left:stick:2", 4, 6),
-            AmbilightZone("/sys/class/leds/right:stick:2", 10, 3),
-            AmbilightZone("/sys/class/leds/right:stick:1", 13, 3),
-            AmbilightZone("/sys/class/leds/right:stick:3", 10, 6),
-            AmbilightZone("/sys/class/leds/right:stick:0", 13, 6),
+        private val AMBILIGHT_LOWER_STICK_ZONES = arrayOf(
+            AmbilightZone(0, 1, 3),
+            AmbilightZone(3, 4, 3),
+            AmbilightZone(1, 1, 6),
+            AmbilightZone(2, 4, 6),
+            AmbilightZone(6, 10, 3),
+            AmbilightZone(5, 13, 3),
+            AmbilightZone(7, 10, 6),
+            AmbilightZone(4, 13, 6),
         )
-        private val sequentialPaths = listOf(
-            "/sys/class/leds/left:stick:0",
-            "/sys/class/leds/left:stick:3",
-            "/sys/class/leds/right:stick:2",
-            "/sys/class/leds/right:stick:1",
-            "/sys/class/leds/right:stick:0",
-            "/sys/class/leds/right:stick:3",
-            "/sys/class/leds/left:stick:2",
-            "/sys/class/leds/left:stick:1",
-        )
+        private val sequentialIndices = intArrayOf(0, 3, 6, 5, 4, 7, 2, 1)
     }
 }

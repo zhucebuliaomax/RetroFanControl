@@ -39,26 +39,56 @@ object AppProfilePreferences {
         val stored = prefs.getString(Prefs.APP_PROFILE_CATALOG, null) ?: return emptyMap()
         val decoded = decode(stored)
         val normalized = decoded.mapValues { (_, profile) ->
-            profile.copy(
-                presetId = profile.presetId?.takeIf(availablePresetIds::contains),
-                fanCurveId = profile.fanCurveId?.takeIf(availableFanCurveIds::contains),
-                joystickId = profile.joystickId
-                    ?.takeIf(availableJoystickProfileIds::contains),
-                buttonLayoutId = if (availableButtonLayoutProfileIds == null) {
-                    profile.buttonLayoutId
-                } else {
-                    profile.buttonLayoutId?.takeIf(availableButtonLayoutProfileIds::contains)
-                },
-                performanceProfileId = if (availablePerformanceProfileIds == null) {
-                    profile.performanceProfileId
-                } else {
-                    profile.performanceProfileId
-                        ?.takeIf(availablePerformanceProfileIds::contains)
-                },
+            normalize(
+                profile = profile,
+                availablePresetIds = availablePresetIds,
+                availableFanCurveIds = availableFanCurveIds,
+                availableJoystickProfileIds = availableJoystickProfileIds,
+                availablePerformanceProfileIds = availablePerformanceProfileIds,
+                availableButtonLayoutProfileIds = availableButtonLayoutProfileIds,
             )
         }
         if (decoded != normalized) persist(prefs, normalized)
         return normalized
+    }
+
+    fun putBatch(
+        prefs: SharedPreferences,
+        updates: Map<String, AppControlProfile>,
+        availablePresetIds: Set<String>,
+        availableFanCurveIds: Set<String>,
+        availableJoystickProfileIds: Set<String>,
+        availablePerformanceProfileIds: Set<String>? = null,
+        availableButtonLayoutProfileIds: Set<String>? = null,
+    ): Map<String, AppControlProfile> {
+        val current = load(
+            prefs = prefs,
+            availablePresetIds = availablePresetIds,
+            availableFanCurveIds = availableFanCurveIds,
+            availableJoystickProfileIds = availableJoystickProfileIds,
+            availablePerformanceProfileIds = availablePerformanceProfileIds,
+            availableButtonLayoutProfileIds = availableButtonLayoutProfileIds,
+        )
+        if (updates.isEmpty()) return current
+        val merged = current.toMutableMap()
+        var changed = false
+        updates.forEach { (rawPackageName, profile) ->
+            val packageName = rawPackageName.ifBlank { profile.packageName }
+            if (packageName.isBlank()) return@forEach
+            merged[packageName] = normalize(
+                profile = profile.copy(packageName = packageName),
+                availablePresetIds = availablePresetIds,
+                availableFanCurveIds = availableFanCurveIds,
+                availableJoystickProfileIds = availableJoystickProfileIds,
+                availablePerformanceProfileIds = availablePerformanceProfileIds,
+                availableButtonLayoutProfileIds = availableButtonLayoutProfileIds,
+            )
+            changed = true
+        }
+        if (!changed) return current
+        val updated = merged.toMap()
+        persist(prefs, updated)
+        return updated
     }
 
     fun setPreset(
@@ -195,6 +225,29 @@ object AppProfilePreferences {
         isGame: Boolean = true,
     ): ControlPreset = presetConfig.catalog.preset(profile?.presetId)
         ?: presetConfig.defaultPreset(isGame)
+
+    private fun normalize(
+        profile: AppControlProfile,
+        availablePresetIds: Set<String>,
+        availableFanCurveIds: Set<String>,
+        availableJoystickProfileIds: Set<String>,
+        availablePerformanceProfileIds: Set<String>?,
+        availableButtonLayoutProfileIds: Set<String>?,
+    ): AppControlProfile = profile.copy(
+        presetId = profile.presetId?.takeIf(availablePresetIds::contains),
+        fanCurveId = profile.fanCurveId?.takeIf(availableFanCurveIds::contains),
+        joystickId = profile.joystickId?.takeIf(availableJoystickProfileIds::contains),
+        buttonLayoutId = if (availableButtonLayoutProfileIds == null) {
+            profile.buttonLayoutId
+        } else {
+            profile.buttonLayoutId?.takeIf(availableButtonLayoutProfileIds::contains)
+        },
+        performanceProfileId = if (availablePerformanceProfileIds == null) {
+            profile.performanceProfileId
+        } else {
+            profile.performanceProfileId?.takeIf(availablePerformanceProfileIds::contains)
+        },
+    )
 
     private fun update(
         prefs: SharedPreferences,

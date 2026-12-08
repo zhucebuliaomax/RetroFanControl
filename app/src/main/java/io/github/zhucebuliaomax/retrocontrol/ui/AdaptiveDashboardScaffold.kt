@@ -92,7 +92,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
@@ -214,6 +214,8 @@ internal fun AdaptiveDashboardScaffold(
     selectedSettingsPage: SettingsSubPage?,
     onSettingsPageSelected: (SettingsSubPage?) -> Unit,
     installedApps: List<InstalledAppInfo>,
+    cachedAppIcon: (String) -> ImageBitmap? = { null },
+    loadAppIcon: suspend (String) -> ImageBitmap? = { null },
     navigationFocusRequesters: List<FocusRequester>,
     controlFocusRequesters: List<FocusRequester>,
     settingsPageFocusRequesters: List<FocusRequester>,
@@ -336,6 +338,8 @@ internal fun AdaptiveDashboardScaffold(
                     selectedApp = selectedApp,
                     onAppSelected = onAppSelected,
                     installedApps = installedApps,
+                    cachedAppIcon = cachedAppIcon,
+                    loadAppIcon = loadAppIcon,
                     directive = directive,
                     appProfileContent = appProfileContent,
                 )
@@ -634,6 +638,8 @@ private fun AppsPage(
     selectedApp: String?,
     onAppSelected: (String?) -> Unit,
     installedApps: List<InstalledAppInfo>,
+    cachedAppIcon: (String) -> ImageBitmap? = { null },
+    loadAppIcon: suspend (String) -> ImageBitmap? = { null },
     directive: PaneScaffoldDirective,
     appProfileContent: @Composable (String) -> Unit,
 ) {
@@ -648,9 +654,14 @@ private fun AppsPage(
         },
         list = {
             AppListPane(
-                selectedApp, installedApps, onAppSelected,
+                selectedApp = selectedApp,
+                installedApps = installedApps,
+                onAppSelected = onAppSelected,
                 paneColors = paneColors,
-                returnFocus = returnFocus, onFocusRestored = { returnFocus = null },
+                returnFocus = returnFocus,
+                onFocusRestored = { returnFocus = null },
+                cachedAppIcon = cachedAppIcon,
+                loadAppIcon = loadAppIcon,
             )
         },
     ) { app ->
@@ -723,6 +734,8 @@ private fun AppListPane(
     paneColors: DashboardSurfaceColors,
     returnFocus: String?,
     onFocusRestored: () -> Unit,
+    cachedAppIcon: (String) -> ImageBitmap? = { null },
+    loadAppIcon: suspend (String) -> ImageBitmap? = { null },
 ) {
     val search = rememberTextFieldState()
     val query = search.text.toString()
@@ -809,15 +822,11 @@ private fun AppListPane(
                             count = filteredApps.size,
                         ),
                         leadingContent = {
-                            app.icon?.let { bitmap ->
-                                Image(
-                                    bitmap = remember(bitmap) { bitmap.asImageBitmap() },
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape),
-                                )
-                            }
+                            LazyAppIcon(
+                                packageName = app.packageName,
+                                cachedAppIcon = cachedAppIcon,
+                                loadAppIcon = loadAppIcon,
+                            )
                         },
                         supportingContent = {
                             Text(
@@ -845,6 +854,37 @@ private fun AppListPane(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LazyAppIcon(
+    packageName: String,
+    cachedAppIcon: (String) -> ImageBitmap?,
+    loadAppIcon: suspend (String) -> ImageBitmap?,
+) {
+    var bitmap by remember(packageName) { mutableStateOf(cachedAppIcon(packageName)) }
+    LaunchedEffect(packageName) {
+        if (bitmap == null) {
+            bitmap = loadAppIcon(packageName)
+        }
+    }
+    val iconModifier = Modifier
+        .size(42.dp)
+        .clip(CircleShape)
+    val loaded = bitmap
+    if (loaded != null) {
+        Image(
+            bitmap = loaded,
+            contentDescription = null,
+            modifier = iconModifier,
+        )
+    } else {
+        Box(
+            modifier = iconModifier.background(
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            ),
+        )
     }
 }
 

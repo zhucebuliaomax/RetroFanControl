@@ -5,11 +5,13 @@ import io.github.zhucebuliaomax.retrocontrol.data.BuiltInFanCurve
 import io.github.zhucebuliaomax.retrocontrol.data.BuiltInPerformanceProfile
 import io.github.zhucebuliaomax.retrocontrol.data.ButtonLayoutProfileCatalog
 import io.github.zhucebuliaomax.retrocontrol.data.ButtonLayoutProfilePreferences
+import io.github.zhucebuliaomax.retrocontrol.data.ControlConfigRepository
 import io.github.zhucebuliaomax.retrocontrol.data.ControlPreset
 import io.github.zhucebuliaomax.retrocontrol.data.ControlPresetCatalog
 import io.github.zhucebuliaomax.retrocontrol.data.ControlPresetConfig
 import io.github.zhucebuliaomax.retrocontrol.data.CpuFrequencyPolicy
 import io.github.zhucebuliaomax.retrocontrol.data.FaceButtonLayout
+import io.github.zhucebuliaomax.retrocontrol.data.FanControlConfig
 import io.github.zhucebuliaomax.retrocontrol.data.FanCurveCatalog
 import io.github.zhucebuliaomax.retrocontrol.data.FanCurvePoint
 import io.github.zhucebuliaomax.retrocontrol.data.FanCurveSerializer
@@ -19,6 +21,9 @@ import io.github.zhucebuliaomax.retrocontrol.data.FanSelectionSource
 import io.github.zhucebuliaomax.retrocontrol.data.GamepadButtonMapping
 import io.github.zhucebuliaomax.retrocontrol.data.GamepadTriggerMode
 import io.github.zhucebuliaomax.retrocontrol.data.JoystickProfile
+import io.github.zhucebuliaomax.retrocontrol.data.JoystickProfileCatalog
+import io.github.zhucebuliaomax.retrocontrol.data.PackageMetadata
+import io.github.zhucebuliaomax.retrocontrol.data.PackageMetadataCache
 import io.github.zhucebuliaomax.retrocontrol.data.PerformanceProfile
 import io.github.zhucebuliaomax.retrocontrol.data.PerformanceProfileConfig
 import io.github.zhucebuliaomax.retrocontrol.data.PerformanceProfilePreferences
@@ -31,6 +36,8 @@ import io.github.zhucebuliaomax.retrocontrol.hardware.FanController
 import io.github.zhucebuliaomax.retrocontrol.hardware.FanResponseController
 import io.github.zhucebuliaomax.retrocontrol.hardware.FanRuntimePolicy
 import io.github.zhucebuliaomax.retrocontrol.hardware.GamepadController
+import io.github.zhucebuliaomax.retrocontrol.hardware.JoystickFrameBuffer
+import io.github.zhucebuliaomax.retrocontrol.hardware.JoystickLedDiffPlanner
 import io.github.zhucebuliaomax.retrocontrol.hardware.JoystickLedUpdate
 import io.github.zhucebuliaomax.retrocontrol.hardware.JoystickRgbController
 import io.github.zhucebuliaomax.retrocontrol.hardware.KernelFanThermalController
@@ -41,13 +48,18 @@ import io.github.zhucebuliaomax.retrocontrol.hardware.ThermalReading
 import io.github.zhucebuliaomax.retrocontrol.hardware.ThermalSensorReader
 import io.github.zhucebuliaomax.retrocontrol.hardware.ThermalSnapshot
 import io.github.zhucebuliaomax.retrocontrol.hardware.buildJoystickLedWritePlan
+import io.github.zhucebuliaomax.retrocontrol.hardware.hsvToPackedRgb
 import io.github.zhucebuliaomax.retrocontrol.hardware.isBrightnessOnlyUpdate
+import io.github.zhucebuliaomax.retrocontrol.service.AdaptiveForegroundPollPolicy
+import io.github.zhucebuliaomax.retrocontrol.service.ForegroundActivityEvent
 import io.github.zhucebuliaomax.retrocontrol.service.ForegroundAppResolver
 import io.github.zhucebuliaomax.retrocontrol.service.TileSyncEchoTracker
 import io.github.zhucebuliaomax.retrocontrol.ui.AppListFilter
+import io.github.zhucebuliaomax.retrocontrol.ui.BoundedIconCache
 import io.github.zhucebuliaomax.retrocontrol.ui.InstalledAppInfo
 import io.github.zhucebuliaomax.retrocontrol.ui.filterInstalledApps
 import io.github.zhucebuliaomax.retrocontrol.util.formatTemperature
+import android.content.SharedPreferences
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -523,7 +535,6 @@ class HotPathMicroBenchmarkTests {
             InstalledAppInfo(
                 label = if (isGame) "Retro Emulator Game $idx" else "Utility Tool App $idx",
                 packageName = if (isGame) "org.retro.game$idx" else "com.android.tool$idx",
-                icon = null,
                 isGame = isGame,
                 profileSummary = "Game · Normal",
             )
@@ -621,5 +632,222 @@ class HotPathMicroBenchmarkTests {
                 disableThermalProtection = true,
             )
         )
+    }
+
+    @Test
+    fun benchTierBJoystickFrameBufferZeroAllocDiff() {
+        val frame = JoystickFrameBuffer()
+        val planner = JoystickLedDiffPlanner()
+        val phases = floatArrayOf(0f, 270f, 180f, 90f, 180f, 90f, 0f, 270f)
+        var changedFrames = 0
+        var unchangedFrames = 0
+
+        val result = runBenchmark(
+            name = "joystick_frame_buffer_zero_alloc_diff",
+            warmupOps = 5_000,
+            measuredOps = 80_000,
+        ) { iter ->
+            val unchanged = (iter and 3) == 3
+            val brightness = if (iter == 0 || iter % 120 == 0) 42 + (iter % 40) else 42
+            val hueBase = ((if (unchanged) iter - 1 else iter) * 4f) % 360f
+            frame.clear()
+            for (idx in 0 until JoystickFrameBuffer.LED_COUNT) {
+                val packed = hsvToPackedRgb((hueBase + phases[idx]) % 360f)
+                frame.set(
+                    index = idx,
+                    red = (packed ushr 16) and 0xFF,
+                    green = (packed ushr 8) and 0xFF,
+                    blue = packed and 0xFF,
+                    brightness = brightness,
+                )
+            }
+            val compact = planner.planCompactCommand(frame, force = false)
+            if (compact.isEmpty()) {
+                unchangedFrames++
+            } else {
+                changedFrames++
+                planner.commit(frame)
+            }
+            compact.length.toLong()
+        }
+
+        assertEquals(80_000, result.ops)
+        assertTrue(changedFrames > 0)
+        assertTrue(unchangedFrames > 0)
+    }
+
+    @Test
+    fun benchTierBForegroundEventLogParsingAndBackoff() {
+        val eventLines = arrayOf(
+            "I/wm_set_resumed_activity: [0,org.ppsspp.ppsspp/org.ppsspp.ppsspp.PpssppActivity,resumeTopActivity - onActivityStateChanged]",
+            "I/wm_set_resumed_activity: [0,com.iisulauncher/.launcher.MainActivity,realStartActivityLocked - onActivityStateChanged]",
+            "I/wm_focused_root_task: [0,0,1,118,bringingFoundTaskToFront]",
+            "12-09 01:58:33.348  1753  3702 I wm_set_resumed_activity: [0,com.retroarch.aarch64/.Main,setFocusedTask-alreadyTop]",
+        )
+        val policy = AdaptiveForegroundPollPolicy()
+        var nowMs = 1_000L
+        var resumedCount = 0
+        var focusCount = 0
+
+        val result = runBenchmark(
+            name = "foreground_event_line_parse_and_backoff",
+            warmupOps = 2_000,
+            measuredOps = 50_000,
+        ) { iter ->
+            nowMs += 2_000L
+            val parsed = ForegroundAppResolver.parseEventsLogLine(eventLines[iter % eventLines.size])
+            val pkg = when (parsed) {
+                is ForegroundActivityEvent.Resumed -> {
+                    resumedCount++
+                    parsed.packageName
+                }
+                ForegroundActivityEvent.FocusedTaskChanged -> {
+                    focusCount++
+                    "org.ppsspp.ppsspp"
+                }
+                null -> null
+            }
+            val delayMs = policy.nextDelayMs(pkg, nowMs)
+            delayMs xor (pkg?.length?.toLong() ?: 0L)
+        }
+
+        assertEquals(50_000, result.ops)
+        assertTrue(resumedCount > 0)
+        assertTrue(focusCount > 0)
+    }
+
+    @Test
+    fun benchTierBConfigRepositorySnapshotHitAndPackageCache() {
+        val prefs = BenchmarkPrefs().apply {
+            edit()
+                .putString(Prefs.FAN_CURVE_CATALOG, "v2:cached")
+                .putString(Prefs.FAN_MODE, BuiltInFanCurve.NORMAL.id)
+                .putString(Prefs.JOYSTICK_PROFILE_CATALOG, "joy:v1")
+                .putString(Prefs.BUTTON_LAYOUT_PROFILE_CATALOG, "btn:v1")
+                .putString(Prefs.PERFORMANCE_PROFILE_CATALOG, "perf:v1")
+                .putString(Prefs.PRESET_CATALOG, "preset:v1")
+                .putString(Prefs.SELECTED_GAME_PROFILE, ControlPresetCatalog.DEFAULT_ID)
+                .putString(Prefs.SELECTED_NON_GAME_PROFILE, ControlPresetCatalog.OTHER_APPS_ID)
+                .putString(Prefs.APP_PROFILE_CATALOG, "app:v1")
+                .apply()
+        }
+        val fanCatalog = FanCurveCatalog()
+        val joyCatalog = JoystickProfileCatalog()
+        val btnCatalog = ButtonLayoutProfileCatalog()
+        val perfConfig = PerformanceProfileConfig()
+        val presetConfig = ControlPresetConfig()
+        val appProfiles = mapOf(
+            "org.ppsspp.ppsspp" to AppControlProfile(
+                packageName = "org.ppsspp.ppsspp",
+                fanCurveId = BuiltInFanCurve.PERFORMANCE.id,
+            ),
+        )
+        val repository = ControlConfigRepository(
+            loadFan = { FanControlConfig(catalog = fanCatalog, activeProfileId = BuiltInFanCurve.NORMAL.id) },
+            loadJoystick = { joyCatalog },
+            loadButtonLayout = { btnCatalog },
+            loadPerformance = { _, _ -> perfConfig },
+            loadPresets = { _, _, _, _, _ -> presetConfig },
+            loadAppProfiles = { _, _, _, _, _, _ -> appProfiles },
+        )
+        val packageCache = PackageMetadataCache(maxEntries = 128)
+        val packages = arrayOf(
+            "org.ppsspp.ppsspp",
+            "com.iisulauncher",
+            "com.retroarch.aarch64",
+            "com.android.settings",
+        )
+
+        val result = runBenchmark(
+            name = "config_repository_snapshot_hit_and_pkg_cache",
+            warmupOps = 2_000,
+            measuredOps = 50_000,
+        ) { iter ->
+            val pkg = packages[iter and 3]
+            val snap = repository.snapshot(prefs)
+            val meta = packageCache.getOrCompute(pkg) {
+                PackageMetadata(isGame = it.contains("ppsspp") || it.contains("retroarch"), label = it)
+            }
+            val app = snap.appProfiles[pkg]
+            snap.version xor (if (meta.isGame) 1L else 0L) xor (app?.fanCurveId?.length?.toLong() ?: 0L)
+        }
+
+        assertEquals(50_000, result.ops)
+        assertEquals(6, repository.totalCatalogDecodes)
+        assertEquals(4, packageCache.missCount)
+        assertTrue(packageCache.hitCount >= 50_000)
+    }
+
+    @Test
+    fun benchTierBAppIconLruCacheLookup() {
+        val cache = BoundedIconCache<String, Int>(maxEntries = 48)
+        val keys = Array(64) { idx -> "com.retro.app$idx" }
+        for (i in 0 until 48) {
+            cache.put(keys[i], i)
+        }
+        var hits = 0
+        var misses = 0
+
+        val result = runBenchmark(
+            name = "app_icon_lru_cache_lookup",
+            warmupOps = 2_000,
+            measuredOps = 100_000,
+        ) { iter ->
+            // Simulate visible viewport locality (top 32 apps accessed 90% of the time).
+            val idx = if ((iter % 10) == 0) (iter % 64) else (iter and 31)
+            val key = keys[idx]
+            val hit = cache.get(key)
+            if (hit != null) {
+                hits++
+                hit.toLong()
+            } else {
+                misses++
+                cache.put(key, idx)
+                idx.toLong()
+            }
+        }
+
+        assertEquals(100_000, result.ops)
+        assertTrue(cache.size <= 48)
+        assertTrue(hits > misses)
+    }
+
+    private class BenchmarkPrefs : SharedPreferences {
+        private val values = HashMap<String, Any?>()
+        override fun getAll(): MutableMap<String, *> = HashMap(values)
+        override fun getString(key: String?, defValue: String?): String? =
+            (values[key] as? String) ?: defValue
+        @Suppress("UNCHECKED_CAST")
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+            (values[key] as? Set<String>)?.toMutableSet() ?: defValues
+        override fun getInt(key: String?, defValue: Int): Int = (values[key] as? Int) ?: defValue
+        override fun getLong(key: String?, defValue: Long): Long = (values[key] as? Long) ?: defValue
+        override fun getFloat(key: String?, defValue: Float): Float = (values[key] as? Float) ?: defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+            (values[key] as? Boolean) ?: defValue
+        override fun contains(key: String?): Boolean = values.containsKey(key)
+        override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+            private val updates = HashMap<String, Any?>()
+            private var cleared = false
+            override fun putString(key: String?, value: String?) = apply { if (key != null) updates[key] = value }
+            override fun putStringSet(key: String?, v: MutableSet<String>?) = apply { if (key != null) updates[key] = v?.toSet() }
+            override fun putInt(key: String?, value: Int) = apply { if (key != null) updates[key] = value }
+            override fun putLong(key: String?, value: Long) = apply { if (key != null) updates[key] = value }
+            override fun putFloat(key: String?, value: Float) = apply { if (key != null) updates[key] = value }
+            override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) updates[key] = value }
+            override fun remove(key: String?) = apply { if (key != null) updates[key] = null }
+            override fun clear() = apply { cleared = true }
+            override fun commit(): Boolean { apply(); return true }
+            override fun apply() {
+                if (cleared) values.clear()
+                updates.forEach { (k, v) -> if (v == null) values.remove(k) else values[k] = v }
+            }
+        }
+        override fun registerOnSharedPreferenceChangeListener(
+            listener: SharedPreferences.OnSharedPreferenceChangeListener?,
+        ) = Unit
+        override fun unregisterOnSharedPreferenceChangeListener(
+            listener: SharedPreferences.OnSharedPreferenceChangeListener?,
+        ) = Unit
     }
 }

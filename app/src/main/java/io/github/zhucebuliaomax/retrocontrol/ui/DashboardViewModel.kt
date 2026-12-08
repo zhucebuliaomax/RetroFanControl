@@ -1,15 +1,18 @@
 package io.github.zhucebuliaomax.retrocontrol.ui
 
 import android.app.Application
+import android.content.ContentResolver
+import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.SharedPreferences
-import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Process
+import android.provider.DocumentsContract
 import android.provider.Settings
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.core.graphics.drawable.toBitmap
 import androidx.core.content.edit
 import io.github.zhucebuliaomax.retrocontrol.RootAccessManager
 import io.github.zhucebuliaomax.retrocontrol.data.AppControlProfile
@@ -25,6 +28,7 @@ import io.github.zhucebuliaomax.retrocontrol.data.ChargeSpeedPreferences
 import io.github.zhucebuliaomax.retrocontrol.data.FaceButtonLayout
 import io.github.zhucebuliaomax.retrocontrol.data.GamepadButtonMapping
 import io.github.zhucebuliaomax.retrocontrol.data.GamepadTriggerMode
+import io.github.zhucebuliaomax.retrocontrol.data.ControlConfigRepository
 import io.github.zhucebuliaomax.retrocontrol.data.ControlPresetConfig
 import io.github.zhucebuliaomax.retrocontrol.data.ControlItemJson
 import io.github.zhucebuliaomax.retrocontrol.data.FanControlConfig
@@ -56,10 +60,13 @@ import io.github.zhucebuliaomax.retrocontrol.hardware.TelemetrySnapshot
 import io.github.zhucebuliaomax.retrocontrol.hardware.CpuFrequencyController
 import io.github.zhucebuliaomax.retrocontrol.hardware.Rp6TweaksController
 import io.github.zhucebuliaomax.retrocontrol.service.SystemControlService
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -73,7 +80,6 @@ import org.json.JSONObject
 data class InstalledAppInfo(
     val label: String,
     val packageName: String,
-    val icon: Bitmap?,
     val isGame: Boolean,
     val profileSummary: String = "",
 )
@@ -107,8 +113,30 @@ data class ControlImportResult(
     val failed: Int,
 )
 
+internal data class PendingExportFile(
+    val itemName: String,
+    val json: String,
+)
+
+data class DataTransferState(
+    val inProgress: Boolean = false,
+)
+
+sealed interface DataTransferFeedback {
+    data object DataExported : DataTransferFeedback
+    data object DataImported : DataTransferFeedback
+    data object TransferFailed : DataTransferFeedback
+    data class ItemsExported(val exported: Int, val failed: Int) : DataTransferFeedback
+}
+
 class DashboardViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences(Prefs.FILE, Application.MODE_PRIVATE)
+    private val appIconLoader = AppIconLoader(application)
+    private val transferMutex = Mutex()
+    private val mutableTransferState = MutableStateFlow(DataTransferState())
+    val transferState: StateFlow<DataTransferState> = mutableTransferState.asStateFlow()
+    private val transferFeedbackChannel = Channel<DataTransferFeedback>(Channel.BUFFERED)
+    val transferFeedback: Flow<DataTransferFeedback> = transferFeedbackChannel.receiveAsFlow()
     private val bootCount = runCatching {
         Settings.Global.getInt(application.contentResolver, Settings.Global.BOOT_COUNT, -1)
     }.getOrDefault(-1)
@@ -178,9 +206,6 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                         InstalledAppInfo(
                             label = activity.label.toString(),
                             packageName = activity.applicationInfo.packageName,
-                            icon = runCatching {
-                                activity.getBadgedIcon(0).toBitmap(width = 96, height = 96)
-                            }.getOrNull(),
                             isGame = activity.applicationInfo.category ==
                                 ApplicationInfo.CATEGORY_GAME,
                         )
@@ -196,47 +221,36 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        appIconLoader.clear()
     }
 
+    fun cachedAppIcon(packageName: String): ImageBitmap? = appIconLoader.getCached(packageName)
+
+    suspend fun loadAppIcon(packageName: String): ImageBitmap? = appIconLoader.load(packageName)
+
     private fun loadPreferences() {
-        val rawFanConfig = FanCurvePreferences.load(prefs)
-        val fanConfig = FanSelectionPreferences.apply(prefs, rawFanConfig)
-        val curveIds = fanConfig.catalog.profiles.mapTo(mutableSetOf()) { it.id }
-        val joystickProfiles = JoystickProfilePreferences.load(prefs)
-        val joystickIds = joystickProfiles.profiles.mapTo(mutableSetOf()) { it.id }
-        val buttonLayoutProfiles = ButtonLayoutProfilePreferences.load(prefs)
-        val buttonLayoutIds = buttonLayoutProfiles.profiles.mapTo(mutableSetOf()) { it.id }
-        val performanceProfiles = PerformanceProfilePreferences.load(
-            prefs,
-            mutableState.value.performanceProfiles.policies,
+        val initialSnapshot = ControlConfigRepository.shared.snapshot(
+            prefs = prefs,
+            policies = mutableState.value.performanceProfiles.policies,
         )
-        val performanceIds = performanceProfiles.profiles
-            .mapTo(mutableSetOf()) { it.id }
-            .takeIf { performanceProfiles.policies.isNotEmpty() }
-        val presetConfig = PresetPreferences.load(
-            prefs,
-            curveIds,
-            joystickIds,
-            performanceIds,
-            buttonLayoutIds,
-        )
-        val presetIds = presetConfig.catalog.presets.mapTo(mutableSetOf()) { it.id }
+        val fanConfig = FanSelectionPreferences.apply(prefs, initialSnapshot.fanConfig)
+        val snapshot = if (fanConfig.activeProfileId == initialSnapshot.fanConfig.activeProfileId) {
+            initialSnapshot
+        } else {
+            ControlConfigRepository.shared.snapshot(
+                prefs = prefs,
+                policies = mutableState.value.performanceProfiles.policies,
+            )
+        }
         mutableState.update {
             it.copy(
                 fanConfig = fanConfig,
-                presetConfig = presetConfig,
-                joystickProfiles = joystickProfiles,
-                buttonLayoutProfiles = buttonLayoutProfiles,
-                performanceProfiles = performanceProfiles,
+                presetConfig = snapshot.presetConfig,
+                joystickProfiles = snapshot.joystickCatalog,
+                buttonLayoutProfiles = snapshot.buttonLayoutCatalog,
+                performanceProfiles = snapshot.performanceConfig,
                 fanSelection = FanSelectionPreferences.load(prefs, fanConfig),
-                appProfiles = AppProfilePreferences.load(
-                    prefs,
-                    presetIds,
-                    curveIds,
-                    joystickIds,
-                    performanceIds,
-                    buttonLayoutIds,
-                ),
+                appProfiles = snapshot.appProfiles,
                 overlayEnabled = prefs.getBoolean(
                     Prefs.OVERLAY_ENABLED,
                     BundledDefaultConfig.settingBoolean("overlayEnabled"),
@@ -1039,59 +1053,38 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         val installedPackages = mutableState.value.installedApps.mapTo(mutableSetOf()) {
             it.packageName
         }
-        repeat(apps.length()) { index ->
-            val app = apps.getJSONObject(index)
-            val packageName = app.optString("packageName")
-            if (packageName !in installedPackages) return@repeat
-            AppProfilePreferences.setPreset(
-                prefs,
-                packageName,
-                mapped(app.nullableString("presetId"), presetIds),
-                presetIdSet,
-                fanIdSet,
-                joystickIdSet,
-                performanceIdSet,
-                buttonIdSet,
-            )
-            AppProfilePreferences.setFanCurve(
-                prefs,
-                packageName,
-                mapped(app.nullableString("fanCurveId"), fanIds),
-                presetIdSet,
-                fanIdSet,
-                joystickIdSet,
-                performanceIdSet,
-                buttonIdSet,
-            )
-            AppProfilePreferences.setJoystickProfile(
-                prefs,
-                packageName,
-                mapped(app.nullableString("joystickId"), joystickIds),
-                presetIdSet,
-                fanIdSet,
-                joystickIdSet,
-                performanceIdSet,
-                buttonIdSet,
-            )
-            AppProfilePreferences.setButtonLayout(
-                prefs,
-                packageName,
-                mapped(app.nullableString("buttonLayoutId"), buttonLayoutIds),
-                presetIdSet,
-                fanIdSet,
-                joystickIdSet,
-                performanceIdSet,
-                buttonIdSet,
-            )
-            AppProfilePreferences.setPerformanceProfile(
-                prefs,
-                packageName,
-                mapped(app.nullableString("performanceProfileId"), performanceIds),
-                presetIdSet,
-                fanIdSet,
-                joystickIdSet,
-                performanceIdSet,
-                buttonIdSet,
+        val existingAppProfiles = mutableState.value.appProfiles
+        val importedAppProfiles = buildMap<String, AppControlProfile> {
+            repeat(apps.length()) { index ->
+                val app = apps.getJSONObject(index)
+                val packageName = app.optString("packageName")
+                if (packageName !in installedPackages) return@repeat
+                put(
+                    packageName,
+                    AppControlProfile(
+                        packageName = packageName,
+                        presetId = mapped(app.nullableString("presetId"), presetIds),
+                        fanCurveId = mapped(app.nullableString("fanCurveId"), fanIds),
+                        joystickId = mapped(app.nullableString("joystickId"), joystickIds),
+                        buttonLayoutId = mapped(app.nullableString("buttonLayoutId"), buttonLayoutIds),
+                        performanceProfileId = mapped(
+                            app.nullableString("performanceProfileId"),
+                            performanceIds,
+                        ),
+                        notificationEnabled = existingAppProfiles[packageName]?.notificationEnabled,
+                    ),
+                )
+            }
+        }
+        if (importedAppProfiles.isNotEmpty()) {
+            AppProfilePreferences.putBatch(
+                prefs = prefs,
+                updates = importedAppProfiles,
+                availablePresetIds = presetIdSet,
+                availableFanCurveIds = fanIdSet,
+                availableJoystickProfileIds = joystickIdSet,
+                availablePerformanceProfileIds = performanceIdSet,
+                availableButtonLayoutProfileIds = buttonIdSet,
             )
         }
 
@@ -1184,6 +1177,62 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         }
         loadPreferences()
         SystemControlService.startOrUpdate(context)
+    }
+
+    fun exportAllDataToUri(uri: Uri) {
+        runDataTransfer {
+            val context = getApplication<Application>()
+            val success = runCatching {
+                context.contentResolver.openOutputStream(uri, "wt")
+                    ?.bufferedWriter()
+                    ?.use { it.write(exportAllData()) }
+                    ?: error("Unable to open export file")
+            }.isSuccess
+            if (success) DataTransferFeedback.DataExported else DataTransferFeedback.TransferFailed
+        }
+    }
+
+    fun importDataFromUri(uri: Uri) {
+        runDataTransfer {
+            val context = getApplication<Application>()
+            val success = runCatching {
+                val json = context.contentResolver.openInputStream(uri)
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                    ?: error("Unable to open import file")
+                when (JSONObject(json).optString("format")) {
+                    "retro-control-data" -> importAllData(json)
+                    "retro-control-item", "fan-curve" -> {
+                        val result = importControlItems(listOf(json))
+                        check(result.imported == 1 && result.failed == 0)
+                    }
+                    else -> error("Unsupported data file")
+                }
+            }.isSuccess
+            if (success) DataTransferFeedback.DataImported else DataTransferFeedback.TransferFailed
+        }
+    }
+
+    internal fun exportControlFilesToTree(treeUri: Uri, files: List<PendingExportFile>) {
+        runDataTransfer {
+            val context = getApplication<Application>()
+            val (exported, failed) = context.exportControlFiles(treeUri, files)
+            DataTransferFeedback.ItemsExported(exported = exported, failed = failed)
+        }
+    }
+
+    private fun runDataTransfer(block: () -> DataTransferFeedback) {
+        viewModelScope.launch(Dispatchers.IO) {
+            transferMutex.withLock {
+                mutableTransferState.value = DataTransferState(inProgress = true)
+                val feedback = try {
+                    block()
+                } finally {
+                    mutableTransferState.value = DataTransferState(inProgress = false)
+                }
+                transferFeedbackChannel.send(feedback)
+            }
+        }
     }
 
     fun resetAllData() {
@@ -1440,3 +1489,80 @@ private fun isIgnoredDashboardPrefKey(key: String): Boolean =
     key in IGNORED_DASHBOARD_PREF_KEYS ||
         Prefs.isKernelFanTripBackup(key) ||
         key.startsWith("rp6_tweaks_")
+
+internal fun Context.exportControlFiles(
+    treeUri: Uri,
+    files: List<PendingExportFile>,
+): Pair<Int, Int> {
+    val resolver = contentResolver
+    val parentUri = runCatching {
+        DocumentsContract.buildDocumentUriUsingTree(
+            treeUri,
+            DocumentsContract.getTreeDocumentId(treeUri),
+        )
+    }.getOrElse { return 0 to files.size }
+    val usedNames = resolver.childDisplayNames(treeUri).toMutableSet()
+    var exported = 0
+    var failed = 0
+    files.forEach { file ->
+        val name = uniqueJsonFileName(file.itemName, usedNames)
+        val success = runCatching {
+            val uri = DocumentsContract.createDocument(
+                resolver,
+                parentUri,
+                "application/json",
+                name,
+            ) ?: error("Unable to create export file")
+            resolver.openOutputStream(uri, "wt")
+                ?.bufferedWriter()
+                ?.use { it.write(file.json) }
+                ?: error("Unable to open export file")
+        }.isSuccess
+        if (success) {
+            exported++
+            usedNames += name
+        } else {
+            failed++
+        }
+    }
+    return exported to failed
+}
+
+internal fun ContentResolver.childDisplayNames(treeUri: Uri): Set<String> =
+    runCatching {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+            treeUri,
+            DocumentsContract.getTreeDocumentId(treeUri),
+        )
+        query(
+            childrenUri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            buildSet {
+                while (cursor.moveToNext()) add(cursor.getString(0))
+            }
+        }.orEmpty()
+    }.getOrDefault(emptySet())
+
+internal fun uniqueJsonFileName(itemName: String, usedNames: Set<String>): String {
+    val sanitized = itemName
+        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        .trim()
+        .trim('.')
+        .ifBlank { "item" }
+    val base = if (sanitized.endsWith(".json", ignoreCase = true)) {
+        sanitized.dropLast(5).ifBlank { "item" }
+    } else {
+        sanitized
+    }
+    var suffix = 0
+    var candidate: String
+    do {
+        candidate = if (suffix == 0) "$base.json" else "$base.$suffix.json"
+        suffix++
+    } while (usedNames.any { it.equals(candidate, ignoreCase = true) })
+    return candidate
+}

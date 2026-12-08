@@ -233,6 +233,30 @@ object JoystickProfilePreferences {
         return catalog.profile(targetId)
     }
 
+    fun resolveEffectiveProfile(
+        prefs: SharedPreferences,
+        snapshot: ControlConfigSnapshot,
+        foregroundPackageName: String?,
+        foregroundIsGame: Boolean = false,
+    ): JoystickProfile? {
+        val catalog = snapshot.joystickCatalog
+        val tileSelection = JoystickSelectionPreferences.load(prefs, catalog)
+        if (!tileSelection.enabled) return null
+        val appProfile = foregroundPackageName?.let(snapshot.appProfiles::get)
+        if (foregroundPackageName == null) {
+            (tileSelection.source as? JoystickSelectionSource.DirectProfile)?.let { direct ->
+                return catalog.profile(direct.profileId)
+            }
+        }
+        val targetId = appProfile?.joystickId
+            ?.takeIf(snapshot.joystickIds::contains)
+            ?: AppProfilePreferences.effectivePreset(
+                appProfile, snapshot.presetConfig, foregroundIsGame,
+            ).joystickId
+                ?.takeIf(snapshot.joystickIds::contains)
+        return catalog.profile(targetId)
+    }
+
     private fun update(
         prefs: SharedPreferences,
         profileId: String,

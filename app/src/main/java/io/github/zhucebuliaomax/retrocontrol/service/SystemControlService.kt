@@ -29,15 +29,17 @@ import io.github.zhucebuliaomax.retrocontrol.data.ButtonLayoutProfile
 import io.github.zhucebuliaomax.retrocontrol.data.ButtonLayoutProfilePreferences
 import io.github.zhucebuliaomax.retrocontrol.data.ButtonLayoutTilePreferences
 import io.github.zhucebuliaomax.retrocontrol.data.BundledDefaultConfig
+import io.github.zhucebuliaomax.retrocontrol.data.ControlConfigRepository
+import io.github.zhucebuliaomax.retrocontrol.data.ControlConfigSnapshot
 import io.github.zhucebuliaomax.retrocontrol.data.CpuFrequencyPolicy
 import io.github.zhucebuliaomax.retrocontrol.data.FanSelectionPreferences
 import io.github.zhucebuliaomax.retrocontrol.data.FanControlConfig
 import io.github.zhucebuliaomax.retrocontrol.data.FanCurveSerializer
+import io.github.zhucebuliaomax.retrocontrol.data.PackageMetadataCache
 import io.github.zhucebuliaomax.retrocontrol.data.PerformanceProfilePreferences
 import io.github.zhucebuliaomax.retrocontrol.data.PerformanceProfileResolver
 import io.github.zhucebuliaomax.retrocontrol.data.PerformanceTilePreferences
 import io.github.zhucebuliaomax.retrocontrol.data.PerformanceProfile
-import io.github.zhucebuliaomax.retrocontrol.data.PresetPreferences
 import io.github.zhucebuliaomax.retrocontrol.data.Prefs
 import io.github.zhucebuliaomax.retrocontrol.data.ChargeSpeedPreferences
 import io.github.zhucebuliaomax.retrocontrol.data.UsbThermalFanControl
@@ -184,7 +186,7 @@ class SystemControlService : Service() {
     private var reconcilePreviousOwnership = true
     private var waitingForSensor = false
     private var fanJob: Job? = null
-    private var foregroundJob: Job? = null
+    private var foregroundAppMonitor: ForegroundAppMonitor? = null
     private var screenOffJob: Job? = null
     private var performanceJob: Job? = null
     private var buttonLayoutJob: Job? = null
@@ -212,6 +214,7 @@ class SystemControlService : Service() {
     private var fanControlReady = false
     private var screenReceiverRegistered = false
     private var chargingReceiverRegistered = false
+    private var packageReceiverRegistered = false
     @Volatile
     private var lastChargingPowerConnected = false
 
@@ -356,6 +359,13 @@ class SystemControlService : Service() {
         }
     }
 
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val pkg = intent?.data?.schemeSpecificPart?.takeIf(String::isNotBlank) ?: return
+            PackageMetadataCache.shared.invalidate(pkg)
+        }
+    }
+
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key != null && isMirroredTilePreferenceKey(key) &&
             tileSyncEchoTracker.consumeIfMirrored(key, readMirroredPrefValue(key))
@@ -376,15 +386,23 @@ class SystemControlService : Service() {
             Prefs.SELECTED_NON_GAME_PROFILE,
             Prefs.APP_PROFILE_CATALOG -> {
                 val foreground = foregroundPackageName
+                val appIsGame = PackageMetadataCache.shared.isGame(this, foreground)
+                val snapshot = configSnapshot()
                 if (foreground.isNullOrBlank()) {
-                    loadFanPreferences()
+                    loadFanPreferences(snapshot = snapshot, foregroundIsGame = appIsGame)
                 } else {
-                    syncFanToForegroundApp(foreground)
+                    syncFanToForegroundApp(
+                        packageName = foreground,
+                        snapshot = snapshot,
+                        foregroundIsGame = appIsGame,
+                    )
                 }
-                loadJoystickPreferences()
-                applyButtonLayout()
-                applyPerformanceProfile()
-                scope.launch { tileSyncMutex.withLock { syncTilesToForegroundApp() } }
+                loadJoystickPreferences(snapshot = snapshot, foregroundIsGame = appIsGame)
+                applyButtonLayout(snapshot = snapshot, foregroundIsGame = appIsGame)
+                applyPerformanceProfile(foregroundIsGame = appIsGame)
+                scope.launch {
+                    tileSyncMutex.withLock { syncTilesToForegroundApp(foregroundIsGame = appIsGame) }
+                }
             }
             Prefs.FAN_SELECTION_SOURCE,
             Prefs.FAN_SELECTION_CURVE,
@@ -488,6 +506,23 @@ class SystemControlService : Service() {
             ContextCompat.RECEIVER_EXPORTED,
         )
         chargingReceiverRegistered = true
+        ContextCompat.registerReceiver(
+            this,
+            packageReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            },
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+        packageReceiverRegistered = true
+        foregroundAppMonitor = ForegroundAppMonitor(
+            scope = scope,
+            ignoredPackages = setOf(packageName, SYSTEM_UI_PACKAGE),
+            onForegroundChanged = ::handleForegroundAppChanged,
+        )
 
         startOrdinaryForeground()
         loadUsbThermalPreferences()
@@ -497,7 +532,7 @@ class SystemControlService : Service() {
         applyPerformanceProfile(force = true)
         val interactive = getSystemService(PowerManager::class.java).isInteractive
         if (interactive) {
-            startForegroundAppMonitor()
+            foregroundAppMonitor?.startOrResume()
             startFanLoop()
         } else {
             fanSuspendedForScreenOff = true
@@ -582,9 +617,14 @@ class SystemControlService : Service() {
             unregisterReceiver(chargingReceiver)
             chargingReceiverRegistered = false
         }
+        if (packageReceiverRegistered) {
+            unregisterReceiver(packageReceiver)
+            packageReceiverRegistered = false
+        }
         screenOffJob?.cancel()
         releaseScreenOffWakeLock()
-        foregroundJob?.cancel()
+        foregroundAppMonitor?.destroy()
+        foregroundAppMonitor = null
         fanJob?.cancel()
         performanceJob?.cancel()
         buttonLayoutJob?.cancel()
@@ -612,12 +652,22 @@ class SystemControlService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun loadFanPreferences() {
+    private fun configSnapshot(
+        policies: List<CpuFrequencyPolicy> = frequencyPolicies,
+    ): ControlConfigSnapshot = ControlConfigRepository.shared.snapshot(prefs, policies)
+
+    private fun loadFanPreferences(
+        snapshot: ControlConfigSnapshot? = null,
+        foregroundIsGame: Boolean? = null,
+    ) {
+        val currentPackage = foregroundPackageName
+        val resolvedSnapshot = snapshot ?: configSnapshot()
+        val isGame = foregroundIsGame ?: PackageMetadataCache.shared.isGame(this, currentPackage)
         val resolved = FanSelectionPreferences.resolveEffectiveConfig(
             prefs = prefs,
-            suppliedFanConfig = FanCurvePreferences.load(prefs),
-            foregroundPackageName = foregroundPackageName,
-            foregroundIsGame = AppProfilePreferences.isGame(this, foregroundPackageName),
+            snapshot = resolvedSnapshot,
+            foregroundPackageName = currentPackage,
+            foregroundIsGame = isGame,
         )
         fanConfig = previewFanProfileId
             ?.takeIf { resolved.catalog.profile(it) != null }
@@ -653,19 +703,25 @@ class SystemControlService : Service() {
 
     private fun loadJoystickPreferences(
         force: Boolean = false,
+        snapshot: ControlConfigSnapshot? = null,
+        foregroundIsGame: Boolean? = null,
     ): io.github.zhucebuliaomax.retrocontrol.data.JoystickProfileCatalog {
         joystickEffects.setAmbilightLeftStickLayout(
             AmbilightPreferences.leftStickLayout(prefs)
         )
-        val catalog = JoystickProfilePreferences.load(prefs)
+        val currentPackage = foregroundPackageName
+        val resolvedSnapshot = snapshot ?: configSnapshot()
+        val catalog = resolvedSnapshot.joystickCatalog
+        val isGame = foregroundIsGame ?: PackageMetadataCache.shared.isGame(this, currentPackage)
         joystickProfile = AmbilightPreferences.takeIf {
             it.isEnabled(prefs) && joystickEffects.hasMediaProjectionIntent
         }?.profile(prefs)
             ?: previewJoystickProfileId?.let(catalog::profile)
             ?: JoystickProfilePreferences.resolveEffectiveProfile(
                 prefs = prefs,
-                foregroundPackageName = foregroundPackageName,
-                foregroundIsGame = AppProfilePreferences.isGame(this, foregroundPackageName),
+                snapshot = resolvedSnapshot,
+                foregroundPackageName = currentPackage,
+                foregroundIsGame = isGame,
             )
         joystickEffects.apply(joystickProfile, force = force)
         wakeFanLoop()
@@ -735,16 +791,24 @@ class SystemControlService : Service() {
         return true
     }
 
-    private fun applyButtonLayout(force: Boolean = false) {
+    private fun applyButtonLayout(
+        force: Boolean = false,
+        snapshot: ControlConfigSnapshot? = null,
+        foregroundIsGame: Boolean? = null,
+    ) {
         buttonLayoutJob?.cancel()
         buttonLayoutJob = scope.launch {
+            val currentPackage = foregroundPackageName
+            val resolvedSnapshot = snapshot ?: configSnapshot()
+            val isGame = foregroundIsGame ?: PackageMetadataCache.shared.isGame(
+                this@SystemControlService,
+                currentPackage,
+            )
             val target = ButtonLayoutProfilePreferences.resolveEffectiveProfile(
                 prefs = prefs,
-                foregroundPackageName = foregroundPackageName,
-                foregroundIsGame = AppProfilePreferences.isGame(
-                    this@SystemControlService,
-                    foregroundPackageName,
-                ),
+                snapshot = resolvedSnapshot,
+                foregroundPackageName = currentPackage,
+                foregroundIsGame = isGame,
             )
             if (target == null) {
                 buttonLayoutRequestInitialized = true
@@ -772,7 +836,10 @@ class SystemControlService : Service() {
         }
     }
 
-    private fun applyPerformanceProfile(force: Boolean = false) {
+    private fun applyPerformanceProfile(
+        force: Boolean = false,
+        foregroundIsGame: Boolean? = null,
+    ) {
         performanceJob?.cancel()
         performanceJob = scope.launch {
             val policies = CpuFrequencyController.detectPolicies()
@@ -783,34 +850,22 @@ class SystemControlService : Service() {
                 Log.w(TAG, "CPU frequency policies are unavailable")
                 return@launch
             }
-            val profileConfig = PerformanceProfilePreferences.load(prefs, policies)
-            val performanceIds = profileConfig.profiles.mapTo(mutableSetOf()) { it.id }
-            val fanIds = FanCurvePreferences.load(prefs).catalog.profiles
-                .mapTo(mutableSetOf()) { it.id }
-            val joystickIds = JoystickProfilePreferences.load(prefs).profiles
-                .mapTo(mutableSetOf()) { it.id }
-            val presetConfig = PresetPreferences.load(
-                prefs,
-                fanIds,
-                joystickIds,
-                performanceIds,
+            val currentPackage = foregroundPackageName
+            val snapshot = configSnapshot(policies)
+            val profileConfig = snapshot.performanceConfig
+            val presetConfig = snapshot.presetConfig
+            val appProfiles = snapshot.appProfiles
+            val appIsGame = foregroundIsGame ?: PackageMetadataCache.shared.isGame(
+                this@SystemControlService,
+                currentPackage,
             )
-            val appProfiles = AppProfilePreferences.load(
-                prefs = prefs,
-                availablePresetIds = presetConfig.catalog.presets
-                    .mapTo(mutableSetOf()) { it.id },
-                availableFanCurveIds = fanIds,
-                availableJoystickProfileIds = joystickIds,
-                availablePerformanceProfileIds = performanceIds,
-            )
-            val appIsGame = AppProfilePreferences.isGame(this@SystemControlService, foregroundPackageName)
             val appTargetId = PerformanceProfileResolver.resolveTargetProfileId(
-                    profileConfig = profileConfig,
-                    presetConfig = presetConfig,
-                    appProfile = foregroundPackageName?.let(appProfiles::get),
-                    appIsGame = appIsGame,
-                )
-            val targetId = if (foregroundPackageName != null) appTargetId
+                profileConfig = profileConfig,
+                presetConfig = presetConfig,
+                appProfile = currentPackage?.let(appProfiles::get),
+                appIsGame = appIsGame,
+            )
+            val targetId = if (currentPackage != null) appTargetId
             else PerformanceTilePreferences.selectedProfileId(prefs, profileConfig) ?: appTargetId
             val previouslyApplied = prefs.getString(
                 Prefs.LAST_APPLIED_PERFORMANCE_PROFILE,
@@ -865,49 +920,58 @@ class SystemControlService : Service() {
         }
     }
 
-    private fun startForegroundAppMonitor() {
-        foregroundJob?.cancel()
-        foregroundJob = scope.launch {
-            while (isActive) {
-                val foreground = ForegroundAppResolver.currentPackageName()
-                if (!isActive || fanSuspendedForScreenOff) break
-                if (foreground == packageName || foreground == SYSTEM_UI_PACKAGE) {
-                    delay(1_000L)
-                    continue
-                }
-                if (foreground != foregroundPackageName) {
-                    foregroundPackageName = foreground
-                    prefs.edit { putString(Prefs.CURRENT_FOREGROUND_APP, foreground) }
-                    if (foreground.isNullOrBlank()) {
-                        loadFanPreferences()
-                    } else {
-                        syncFanToForegroundApp(foreground)
-                    }
-                    loadJoystickPreferences()
-                    applyButtonLayout()
-                    applyPerformanceProfile()
-                    val syncedTiles = tileSyncMutex.withLock { syncTilesToForegroundApp() }
-                    showProfileSwitchToast(foreground)
-                    Log.i(
-                        TAG,
-                        "Foreground changed: package=$foreground, " +
-                            "fan=${fanConfig.activeProfile?.id ?: "off"}, " +
-                            "joystick=${joystickProfile?.id ?: "off"}, " +
-                            "buttons=${syncedTiles?.buttonLayoutId ?: "unmanaged"}, " +
-                            "performance=${syncedTiles?.performanceProfileId ?: "unmanaged"}",
-                    )
-                }
-                delay(1_000L)
-            }
+    private suspend fun handleForegroundAppChanged(foreground: String?) {
+        if (fanSuspendedForScreenOff) return
+        if (foreground == foregroundPackageName) return
+        foregroundPackageName = foreground
+        prefs.edit { putString(Prefs.CURRENT_FOREGROUND_APP, foreground) }
+        val appIsGame = PackageMetadataCache.shared.isGame(this, foreground)
+        val policies = CpuFrequencyController.detectPolicies()
+        frequencyPolicies = policies
+        val snapshot = configSnapshot(policies)
+        if (foreground.isNullOrBlank()) {
+            loadFanPreferences(snapshot = snapshot, foregroundIsGame = appIsGame)
+        } else {
+            syncFanToForegroundApp(
+                packageName = foreground,
+                snapshot = snapshot,
+                foregroundIsGame = appIsGame,
+            )
         }
+        loadJoystickPreferences(snapshot = snapshot, foregroundIsGame = appIsGame)
+        applyButtonLayout(snapshot = snapshot, foregroundIsGame = appIsGame)
+        applyPerformanceProfile(foregroundIsGame = appIsGame)
+        val syncedTiles = tileSyncMutex.withLock {
+            syncTilesToForegroundApp(snapshot = snapshot, foregroundIsGame = appIsGame)
+        }
+        showProfileSwitchToast(
+            packageName = foreground,
+            snapshot = snapshot,
+            foregroundIsGame = appIsGame,
+        )
+        Log.i(
+            TAG,
+            "Foreground changed: package=$foreground, " +
+                "mode=${foregroundAppMonitor?.activeMode ?: ForegroundAppMonitor.Mode.IDLE}, " +
+                "fan=${fanConfig.activeProfile?.id ?: "off"}, " +
+                "joystick=${joystickProfile?.id ?: "off"}, " +
+                "buttons=${syncedTiles?.buttonLayoutId ?: "unmanaged"}, " +
+                "performance=${syncedTiles?.performanceProfileId ?: "unmanaged"}",
+        )
     }
 
-    private fun syncFanToForegroundApp(packageName: String) {
+    private fun syncFanToForegroundApp(
+        packageName: String,
+        snapshot: ControlConfigSnapshot? = null,
+        foregroundIsGame: Boolean? = null,
+    ) {
+        val resolvedSnapshot = snapshot ?: configSnapshot()
+        val isGame = foregroundIsGame ?: PackageMetadataCache.shared.isGame(this, packageName)
         val resolved = FanSelectionPreferences.syncToForegroundApp(
             prefs = prefs,
-            suppliedFanConfig = FanCurvePreferences.load(prefs),
+            snapshot = resolvedSnapshot,
             foregroundPackageName = packageName,
-            foregroundIsGame = AppProfilePreferences.isGame(this, packageName),
+            foregroundIsGame = isGame,
             onBeforeWrite = ::recordMirroredPreferenceWrite,
         )
         fanConfig = previewFanProfileId
@@ -920,11 +984,24 @@ class SystemControlService : Service() {
         FanQuickSettingsTile.requestRefresh(applicationContext)
     }
 
-    private fun syncTilesToForegroundApp(): SyncedTileTargets? {
+    private fun syncTilesToForegroundApp(
+        snapshot: ControlConfigSnapshot? = null,
+        foregroundIsGame: Boolean? = null,
+    ): SyncedTileTargets? {
         val packageName = foregroundPackageName ?: return null
-        val appIsGame = AppProfilePreferences.isGame(this, packageName)
-        val joystick = JoystickProfilePreferences.resolveEffectiveProfile(prefs, packageName, appIsGame)
-        if (JoystickSelectionPreferences.load(prefs, JoystickProfilePreferences.load(prefs)).enabled) {
+        val appIsGame = foregroundIsGame ?: PackageMetadataCache.shared.isGame(this, packageName)
+        val resolvedSnapshot = snapshot ?: run {
+            val policies = CpuFrequencyController.detectPolicies()
+            frequencyPolicies = policies
+            configSnapshot(policies)
+        }
+        val joystick = JoystickProfilePreferences.resolveEffectiveProfile(
+            prefs = prefs,
+            snapshot = resolvedSnapshot,
+            foregroundPackageName = packageName,
+            foregroundIsGame = appIsGame,
+        )
+        if (JoystickSelectionPreferences.load(prefs, resolvedSnapshot.joystickCatalog).enabled) {
             joystick?.let { profile ->
                 val sourceChanged = recordMirroredPreferenceWrite(
                     Prefs.JOYSTICK_SELECTION_SOURCE,
@@ -945,25 +1022,23 @@ class SystemControlService : Service() {
             JoystickQuickSettingsTile.requestRefresh(applicationContext)
         }
 
-        val button = ButtonLayoutProfilePreferences.resolveEffectiveProfile(prefs, packageName, appIsGame)
+        val button = ButtonLayoutProfilePreferences.resolveEffectiveProfile(
+            prefs = prefs,
+            snapshot = resolvedSnapshot,
+            foregroundPackageName = packageName,
+            foregroundIsGame = appIsGame,
+        )
         if (recordMirroredPreferenceWrite(Prefs.BUTTON_LAYOUT_TILE_PROFILE, button?.id)) {
             if (button == null) ButtonLayoutTilePreferences.clearSelection(prefs)
             else ButtonLayoutTilePreferences.select(prefs, button.id)
         }
         ButtonLayoutQuickSettingsTile.requestRefresh(applicationContext)
 
-        val policies = CpuFrequencyController.detectPolicies()
-        val performanceConfig = PerformanceProfilePreferences.load(prefs, policies)
-        val performanceIds = performanceConfig.profiles.mapTo(mutableSetOf()) { it.id }
-        val fanIds = FanCurvePreferences.load(prefs).catalog.profiles.mapTo(mutableSetOf()) { it.id }
-        val joystickIds = JoystickProfilePreferences.load(prefs).profiles.mapTo(mutableSetOf()) { it.id }
-        val presets = PresetPreferences.load(prefs, fanIds, joystickIds, performanceIds)
-        val apps = AppProfilePreferences.load(
-            prefs, presets.catalog.presets.mapTo(mutableSetOf()) { it.id }, fanIds,
-            joystickIds, performanceIds,
-        )
         val performanceId = PerformanceProfileResolver.resolveTargetProfileId(
-            performanceConfig, presets, apps[packageName], appIsGame,
+            profileConfig = resolvedSnapshot.performanceConfig,
+            presetConfig = resolvedSnapshot.presetConfig,
+            appProfile = resolvedSnapshot.appProfiles[packageName],
+            appIsGame = appIsGame,
         )
         if (recordMirroredPreferenceWrite(Prefs.PERFORMANCE_TILE_PROFILE, performanceId)) {
             if (performanceId == null) PerformanceTilePreferences.clearSelection(prefs)
@@ -1609,17 +1684,17 @@ class SystemControlService : Service() {
         config: FanControlConfig,
     ) {
         val packageName = foregroundPackageName ?: return
+        val snapshot = configSnapshot()
         val fanIds = config.catalog.profiles.mapTo(mutableSetOf()) { it.id }
-        val joystickIds = JoystickProfilePreferences.load(prefs).profiles
-            .mapTo(mutableSetOf()) { it.id }
-        val presetConfig = PresetPreferences.load(prefs, fanIds, joystickIds)
         AppProfilePreferences.setFanCurve(
             prefs = prefs,
             packageName = packageName,
             fanCurveId = profileId,
-            availablePresetIds = presetConfig.catalog.presets.mapTo(mutableSetOf()) { it.id },
+            availablePresetIds = snapshot.presetIds,
             availableFanCurveIds = fanIds,
-            availableJoystickProfileIds = joystickIds,
+            availableJoystickProfileIds = snapshot.joystickIds,
+            availablePerformanceProfileIds = snapshot.performanceIds,
+            availableButtonLayoutProfileIds = snapshot.buttonLayoutIds,
         )
         FanSelectionPreferences.selectFollowPreset(prefs)
     }
@@ -1629,34 +1704,26 @@ class SystemControlService : Service() {
         performanceIds: Set<String>,
     ) {
         val packageName = foregroundPackageName ?: return
-        val fanIds = FanCurvePreferences.load(prefs).catalog.profiles
-            .mapTo(mutableSetOf()) { it.id }
-        val joystickIds = JoystickProfilePreferences.load(prefs).profiles
-            .mapTo(mutableSetOf()) { it.id }
-        val presetConfig = PresetPreferences.load(
-            prefs,
-            fanIds,
-            joystickIds,
-            performanceIds,
-        )
+        val snapshot = configSnapshot()
         AppProfilePreferences.setPerformanceProfile(
             prefs = prefs,
             packageName = packageName,
             performanceProfileId = profileId,
-            availablePresetIds = presetConfig.catalog.presets.mapTo(mutableSetOf()) { it.id },
-            availableFanCurveIds = fanIds,
-            availableJoystickProfileIds = joystickIds,
+            availablePresetIds = snapshot.presetIds,
+            availableFanCurveIds = snapshot.fanIds,
+            availableJoystickProfileIds = snapshot.joystickIds,
             availablePerformanceProfileIds = performanceIds,
+            availableButtonLayoutProfileIds = snapshot.buttonLayoutIds,
         )
         PerformanceTilePreferences.clearSelection(prefs)
     }
 
     private fun foregroundAppName(): String? {
         val packageName = foregroundPackageName ?: return null
-        return runCatching {
-            val info = packageManager.getApplicationInfo(packageName, 0)
-            packageManager.getApplicationLabel(info).toString()
-        }.getOrDefault(packageName).trim().take(40).ifBlank { null }
+        return PackageMetadataCache.shared.label(this, packageName)
+            ?.trim()
+            ?.take(40)
+            ?.ifBlank { null }
     }
 
     private fun Int.sign(): Int = if (this < 0) -1 else 1
@@ -1689,8 +1756,8 @@ class SystemControlService : Service() {
                     ownershipVerifyRequested = true
                 }
                 fanSuspendedForScreenOff = false
-                if (wasSuspended || foregroundJob?.isActive != true) {
-                    startForegroundAppMonitor()
+                if (wasSuspended || foregroundAppMonitor?.activeMode == ForegroundAppMonitor.Mode.IDLE) {
+                    foregroundAppMonitor?.startOrResume()
                 }
                 if (fanJob?.isActive != true) startFanLoop() else wakeFanLoop()
             }
@@ -1705,8 +1772,7 @@ class SystemControlService : Service() {
                 }
                 if (!fanSuspendedForScreenOff) {
                     fanSuspendedForScreenOff = true
-                    foregroundJob?.cancel()
-                    foregroundJob = null
+                    foregroundAppMonitor?.pause()
                     clearFrequencyTelemetryForScreenOff()
                 }
                 reconcileScreenOffFanRuntimeLocked()
@@ -1815,7 +1881,11 @@ class SystemControlService : Service() {
         )
     }
 
-    private fun showProfileSwitchToast(packageName: String?) {
+    private fun showProfileSwitchToast(
+        packageName: String?,
+        snapshot: ControlConfigSnapshot? = null,
+        foregroundIsGame: Boolean? = null,
+    ) {
         if (packageName.isNullOrBlank()) return
         if (!prefs.getBoolean(
                 Prefs.PROFILE_SWITCH_TOASTS_ENABLED,
@@ -1823,50 +1893,20 @@ class SystemControlService : Service() {
             )
         ) return
 
-        val fanCatalog = FanCurvePreferences.load(prefs).catalog
-        val joystickCatalog = JoystickProfilePreferences.load(prefs)
-        val buttonLayoutCatalog = ButtonLayoutProfilePreferences.load(prefs)
-        val performanceConfig = PerformanceProfilePreferences.load(
-            prefs,
-            CpuFrequencyController.detectPolicies(),
-        )
-        val presetConfig = PresetPreferences.load(
-            prefs = prefs,
-            availableFanCurveIds = fanCatalog.profiles.mapTo(mutableSetOf()) { it.id },
-            availableJoystickProfileIds = joystickCatalog.profiles
-                .mapTo(mutableSetOf()) { it.id },
-            availablePerformanceProfileIds = performanceConfig.profiles
-                .mapTo(mutableSetOf()) { it.id },
-            availableButtonLayoutProfileIds = buttonLayoutCatalog.profiles
-                .mapTo(mutableSetOf()) { it.id },
-        )
-        val appProfiles = AppProfilePreferences.load(
-            prefs = prefs,
-            availablePresetIds = presetConfig.catalog.presets
-                .mapTo(mutableSetOf()) { it.id },
-            availableFanCurveIds = fanCatalog.profiles.mapTo(mutableSetOf()) { it.id },
-            availableJoystickProfileIds = joystickCatalog.profiles
-                .mapTo(mutableSetOf()) { it.id },
-            availablePerformanceProfileIds = performanceConfig.profiles
-                .mapTo(mutableSetOf()) { it.id },
-            availableButtonLayoutProfileIds = buttonLayoutCatalog.profiles
-                .mapTo(mutableSetOf()) { it.id },
-        )
-        val appProfile = appProfiles[packageName]
-        val appIsGame = AppProfilePreferences.isGame(this, packageName)
+        val resolvedSnapshot = snapshot ?: configSnapshot(CpuFrequencyController.detectPolicies())
+        val appProfile = resolvedSnapshot.appProfiles[packageName]
+        val metadata = PackageMetadataCache.shared.getOrLoad(this, packageName)
+        val appIsGame = foregroundIsGame ?: metadata.isGame
         val effectivePreset = AppProfilePreferences.effectivePreset(
             appProfile,
-            presetConfig,
+            resolvedSnapshot.presetConfig,
             appIsGame,
         )
         val notificationEnabled = appProfile?.notificationEnabled
             ?: effectivePreset.notificationEnabled
         if (!notificationEnabled) return
 
-        val appName = runCatching {
-            val info = packageManager.getApplicationInfo(packageName, 0)
-            packageManager.getApplicationLabel(info).toString()
-        }.getOrDefault(packageName)
+        val appName = metadata.label
         scope.launch(Dispatchers.Main) {
             profileSwitchToast?.cancel()
             profileSwitchToast = Toast.makeText(

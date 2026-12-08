@@ -118,7 +118,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import org.json.JSONObject
 import io.github.zhucebuliaomax.retrocontrol.R
 import io.github.zhucebuliaomax.retrocontrol.BuildConfig
 import io.github.zhucebuliaomax.retrocontrol.RootAccessManager
@@ -158,11 +157,6 @@ import kotlin.math.roundToInt
 
 private enum class ExportListKind { PRESET, FAN, JOYSTICK, BUTTON_LAYOUT, PERFORMANCE }
 
-private data class PendingExportFile(
-    val itemName: String,
-    val json: String,
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
@@ -173,22 +167,49 @@ fun DashboardScreen(
     onRefreshRoot: () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val transferState by vm.transferState.collectAsStateWithLifecycle()
     val hasRoot by RootAccessManager.hasRoot.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val resources = LocalResources.current
     var pendingExportFiles by remember { mutableStateOf<List<PendingExportFile>>(emptyList()) }
+    LaunchedEffect(vm, context, resources) {
+        vm.transferFeedback.collect { feedback ->
+            when (feedback) {
+                DataTransferFeedback.DataExported -> Toast.makeText(
+                    context,
+                    R.string.data_exported,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                DataTransferFeedback.DataImported -> Toast.makeText(
+                    context,
+                    R.string.data_imported,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                DataTransferFeedback.TransferFailed -> Toast.makeText(
+                    context,
+                    R.string.data_transfer_failed,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                is DataTransferFeedback.ItemsExported -> Toast.makeText(
+                    context,
+                    resources.getString(
+                        R.string.items_export_result,
+                        feedback.exported,
+                        feedback.failed,
+                    ),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
     val exportItemsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val treeUri = result.data?.data?.takeIf { result.resultCode == Activity.RESULT_OK }
+        val files = pendingExportFiles
+        pendingExportFiles = emptyList()
         if (treeUri != null) {
-            val (exported, failed) = context.exportControlFiles(treeUri, pendingExportFiles)
-            Toast.makeText(
-                context,
-                resources.getString(R.string.items_export_result, exported, failed),
-                Toast.LENGTH_SHORT,
-            ).show()
-            pendingExportFiles = emptyList()
+            vm.exportControlFilesToTree(treeUri, files)
         }
     }
     var showResetDataDialog by remember { mutableStateOf(false) }
@@ -197,42 +218,14 @@ fun DashboardScreen(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
-            val success = runCatching {
-                context.contentResolver.openOutputStream(uri, "wt")
-                    ?.bufferedWriter()
-                    ?.use { it.write(vm.exportAllData()) }
-                    ?: error("Unable to open export file")
-            }.isSuccess
-            Toast.makeText(
-                context,
-                if (success) R.string.data_exported else R.string.data_transfer_failed,
-                Toast.LENGTH_SHORT,
-            ).show()
+            vm.exportAllDataToUri(uri)
         }
     }
     val importDataLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val success = runCatching {
-                val json = context.contentResolver.openInputStream(uri)
-                    ?.bufferedReader()
-                    ?.use { it.readText() }
-                    ?: error("Unable to open import file")
-                when (JSONObject(json).optString("format")) {
-                    "retro-control-data" -> vm.importAllData(json)
-                    "retro-control-item", "fan-curve" -> {
-                        val result = vm.importControlItems(listOf(json))
-                        check(result.imported == 1 && result.failed == 0)
-                    }
-                    else -> error("Unsupported data file")
-                }
-            }.isSuccess
-            Toast.makeText(
-                context,
-                if (success) R.string.data_imported else R.string.data_transfer_failed,
-                Toast.LENGTH_SHORT,
-            ).show()
+            vm.importDataFromUri(uri)
         }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -475,6 +468,7 @@ fun DashboardScreen(
         }
 
     fun beginControlExport(kind: ExportListKind, selectedIds: Set<String>? = null) {
+        if (transferState.inProgress) return
         pendingExportFiles = controlExportFiles(kind, selectedIds)
         exportItemsLauncher.launch(controlItemsExportDirectoryIntent())
     }
@@ -606,6 +600,8 @@ fun DashboardScreen(
         selectedSettingsPage = selectedSettingsPage,
         onSettingsPageSelected = { selectedSettingsPage = it },
         installedApps = appsWithProfileSummaries,
+        cachedAppIcon = vm::cachedAppIcon,
+        loadAppIcon = vm::loadAppIcon,
         onAppSelected = { selectedApp = it },
         navigationFocusRequesters = navigationFocusRequesters,
         controlFocusRequesters = controlFocusRequesters,
@@ -1223,11 +1219,17 @@ fun DashboardScreen(
                 onUsbThermalSlowChargeEnabledChange = vm::setUsbThermalSlowChargeEnabled,
                 onThermalProtectionDisabledChange = vm::setThermalProtectionDisabled,
                 onAmbilightLeftStickLowerChange = vm::setAmbilightLeftStickLower,
-                onExportData = { exportDataLauncher.launch("RetroControl-data.json") },
+                onExportData = {
+                    if (!transferState.inProgress) {
+                        exportDataLauncher.launch("RetroControl-data.json")
+                    }
+                },
                 onImportData = {
-                    importDataLauncher.launch(
-                        arrayOf("application/json", "text/json", "text/plain"),
-                    )
+                    if (!transferState.inProgress) {
+                        importDataLauncher.launch(
+                            arrayOf("application/json", "text/json", "text/plain"),
+                        )
+                    }
                 },
                 onResetData = { showResetDataDialog = true },
                 autoStartModifier = Modifier
@@ -1940,83 +1942,6 @@ private fun downloadsDocumentUri(): Uri = DocumentsContract.buildDocumentUri(
     "com.android.externalstorage.documents",
     "primary:Download",
 )
-
-private fun Context.exportControlFiles(
-    treeUri: Uri,
-    files: List<PendingExportFile>,
-): Pair<Int, Int> {
-    val resolver = contentResolver
-    val parentUri = runCatching {
-        DocumentsContract.buildDocumentUriUsingTree(
-            treeUri,
-            DocumentsContract.getTreeDocumentId(treeUri),
-        )
-    }.getOrElse { return 0 to files.size }
-    val usedNames = resolver.childDisplayNames(treeUri).toMutableSet()
-    var exported = 0
-    var failed = 0
-    files.forEach { file ->
-        val name = uniqueJsonFileName(file.itemName, usedNames)
-        val success = runCatching {
-            val uri = DocumentsContract.createDocument(
-                resolver,
-                parentUri,
-                "application/json",
-                name,
-            ) ?: error("Unable to create export file")
-            resolver.openOutputStream(uri, "wt")
-                ?.bufferedWriter()
-                ?.use { it.write(file.json) }
-                ?: error("Unable to open export file")
-        }.isSuccess
-        if (success) {
-            exported++
-            usedNames += name
-        } else {
-            failed++
-        }
-    }
-    return exported to failed
-}
-
-private fun android.content.ContentResolver.childDisplayNames(treeUri: Uri): Set<String> =
-    runCatching {
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-            treeUri,
-            DocumentsContract.getTreeDocumentId(treeUri),
-        )
-        query(
-            childrenUri,
-            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            buildSet {
-                while (cursor.moveToNext()) add(cursor.getString(0))
-            }
-        }.orEmpty()
-    }.getOrDefault(emptySet())
-
-private fun uniqueJsonFileName(itemName: String, usedNames: Set<String>): String {
-    val sanitized = itemName
-        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-        .trim()
-        .trim('.')
-        .ifBlank { "item" }
-    val base = if (sanitized.endsWith(".json", ignoreCase = true)) {
-        sanitized.dropLast(5).ifBlank { "item" }
-    } else {
-        sanitized
-    }
-    var suffix = 0
-    var candidate: String
-    do {
-        candidate = if (suffix == 0) "$base.json" else "$base.$suffix.json"
-        suffix++
-    } while (usedNames.any { it.equals(candidate, ignoreCase = true) })
-    return candidate
-}
 
 internal const val KEY_NOTIFICATION_PERMISSION_REQUESTED = "notification_permission_requested"
 

@@ -267,6 +267,28 @@ object ButtonLayoutProfilePreferences {
         )
     }
 
+    fun resolveEffectiveProfile(
+        prefs: SharedPreferences,
+        snapshot: ControlConfigSnapshot,
+        foregroundPackageName: String?,
+        foregroundIsGame: Boolean = false,
+    ): ButtonLayoutProfile? {
+        val catalog = snapshot.buttonLayoutCatalog
+        if (foregroundPackageName == null) {
+            ButtonLayoutTilePreferences.selectedProfileId(prefs, catalog)?.let { tileProfileId ->
+                return catalog.profile(tileProfileId)
+            }
+        }
+        return catalog.profile(
+            resolveTargetProfileId(
+                appProfile = foregroundPackageName?.let(snapshot.appProfiles::get),
+                presetConfig = snapshot.presetConfig,
+                catalog = catalog,
+                appIsGame = foregroundIsGame,
+            ),
+        )
+    }
+
     internal fun resolveTargetProfileId(
         appProfile: AppControlProfile?,
         presetConfig: ControlPresetConfig,

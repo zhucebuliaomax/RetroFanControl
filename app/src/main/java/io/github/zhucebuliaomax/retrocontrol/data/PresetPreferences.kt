@@ -606,6 +606,94 @@ object FanSelectionPreferences {
         }
     }
 
+    /**
+     * Snapshot-backed overload of [syncToForegroundApp] that avoids re-parsing preset, app,
+     * joystick, and fan catalogs on hot foreground-app transitions.
+     */
+    fun syncToForegroundApp(
+        prefs: SharedPreferences,
+        snapshot: ControlConfigSnapshot,
+        foregroundPackageName: String,
+        foregroundIsGame: Boolean = false,
+        onBeforeWrite: ((key: String, newValue: Any?) -> Unit)? = null,
+    ): FanControlConfig {
+        val current = snapshot.fanConfig
+        val previousSelection = loadInternal(prefs, current, onBeforeWrite)
+        val previouslyDisabledByApp = isDisabledByApp(prefs)
+        if (!previousSelection.enabled && !previouslyDisabledByApp) {
+            return current.copy(activeProfileId = null)
+        }
+        val appProfile = snapshot.appProfiles[foregroundPackageName]
+        val syncResult = resolveForegroundSync(
+            currentActiveProfileId = current.activeProfileId,
+            fallbackProfileId = prefs.getString(Prefs.LAST_FAN_CURVE, null),
+            previousSelection = previousSelection,
+            previouslyDisabledByApp = previouslyDisabledByApp,
+            presetConfig = snapshot.presetConfig,
+            fanCatalog = current.catalog,
+            appProfile = appProfile,
+            appIsGame = foregroundIsGame,
+        )
+        if (syncResult.persisted) {
+            persist(
+                prefs = prefs,
+                config = syncResult.selection,
+                disabledByApp = syncResult.disabledByApp,
+                onBeforeWrite = onBeforeWrite,
+            )
+        }
+        val selectedId = syncResult.activeProfileId?.takeIf { current.catalog.profile(it) != null }
+        return if (current.activeProfileId == selectedId) {
+            current
+        } else {
+            onBeforeWrite?.invoke(Prefs.FAN_MODE, selectedId ?: "OFF")
+            prefs.edit {
+                putString(Prefs.FAN_MODE, selectedId ?: "OFF")
+                selectedId?.let { putString(Prefs.LAST_FAN_CURVE, it) }
+            }
+            current.copy(activeProfileId = selectedId)
+        }
+    }
+
+    /** Resolves the current tile selection without persisting transient app state. */
+    fun resolveEffectiveConfig(
+        prefs: SharedPreferences,
+        snapshot: ControlConfigSnapshot,
+        foregroundPackageName: String? = null,
+        foregroundIsGame: Boolean = false,
+    ): FanControlConfig {
+        val current = snapshot.fanConfig
+        var selection = load(prefs, current)
+        val disabledByApp = isDisabledByApp(prefs)
+        if (
+            selection.source is FanSelectionSource.DirectCurve &&
+            current.catalog.profile(selection.source.profileId) == null
+        ) {
+            selection = selection.copy(source = FanSelectionSource.FollowPreset)
+            persist(prefs, selection, disabledByApp = disabledByApp && !selection.enabled)
+        }
+        val appProfile = foregroundPackageName?.let(snapshot.appProfiles::get)
+        val targetId = if (foregroundPackageName != null) {
+            resolveForegroundEffectiveProfileId(
+                selection = selection,
+                disabledByApp = disabledByApp,
+                presetConfig = snapshot.presetConfig,
+                fanCatalog = current.catalog,
+                appProfile = appProfile,
+                appIsGame = foregroundIsGame,
+            )
+        } else {
+            resolveTargetProfileId(
+                selection,
+                snapshot.presetConfig,
+                current.catalog,
+                appProfile,
+                foregroundIsGame,
+            )
+        }
+        return current.copy(activeProfileId = targetId)
+    }
+
     /** Resolves the current tile selection without persisting transient app state. */
     fun resolveEffectiveConfig(
         prefs: SharedPreferences,

@@ -4,10 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import io.github.zhucebuliaomax.retrocontrol.data.AppProfilePreferences
 import io.github.zhucebuliaomax.retrocontrol.data.BuiltInPerformanceProfile
-import io.github.zhucebuliaomax.retrocontrol.data.ButtonLayoutProfilePreferences
-import io.github.zhucebuliaomax.retrocontrol.data.FanCurvePreferences
-import io.github.zhucebuliaomax.retrocontrol.data.JoystickProfilePreferences
-import io.github.zhucebuliaomax.retrocontrol.data.PerformanceProfilePreferences
+import io.github.zhucebuliaomax.retrocontrol.data.ControlConfigRepository
 import io.github.zhucebuliaomax.retrocontrol.data.PresetPreferences
 import io.github.zhucebuliaomax.retrocontrol.data.Prefs
 
@@ -74,7 +71,8 @@ internal object CurrentAppControls {
 
     private fun knownPerformanceIds(prefs: SharedPreferences): Set<String> = buildSet {
         BuiltInPerformanceProfile.entries.forEach { add(it.id) }
-        PerformanceProfilePreferences.load(prefs, emptyList()).profiles.forEach { add(it.id) }
+        ControlConfigRepository.shared.snapshot(prefs).performanceConfig.profiles
+            .forEach { add(it.id) }
     }
 
     private inline fun withCatalogs(
@@ -84,21 +82,32 @@ internal object CurrentAppControls {
     ) {
         val packageName = prefs.getString(Prefs.CURRENT_FOREGROUND_APP, null)
             ?.takeIf(String::isNotBlank) ?: return
-        val fanIds = FanCurvePreferences.load(prefs).catalog.profiles
-            .mapTo(mutableSetOf()) { it.id }
-        val joystickIds = JoystickProfilePreferences.load(prefs).profiles
-            .mapTo(mutableSetOf()) { it.id }
-        val buttonIds = ButtonLayoutProfilePreferences.load(prefs).profiles
-            .mapTo(mutableSetOf()) { it.id }
-        val presetConfig = PresetPreferences.load(
-            prefs, fanIds, joystickIds, performanceIds, buttonIds,
-        )
-        val presetIds = presetConfig.catalog.presets.mapTo(mutableSetOf()) { it.id }
+        val snapshot = ControlConfigRepository.shared.snapshot(prefs)
+        val presetConfig = if (performanceIds == null) {
+            snapshot.presetConfig
+        } else {
+            PresetPreferences.load(
+                prefs,
+                snapshot.fanIds,
+                snapshot.joystickIds,
+                performanceIds,
+                snapshot.buttonLayoutIds,
+            )
+        }
+        val presetIds = if (performanceIds == null) {
+            snapshot.presetIds
+        } else {
+            presetConfig.catalog.presets.mapTo(mutableSetOf()) { it.id }
+        }
         block(
             packageName,
             Catalogs(
-                presetIds, presetConfig.selectedNonGamePresetId, fanIds, joystickIds,
-                performanceIds, buttonIds,
+                presetIds,
+                presetConfig.selectedNonGamePresetId,
+                snapshot.fanIds,
+                snapshot.joystickIds,
+                performanceIds,
+                snapshot.buttonLayoutIds,
             ),
         )
     }

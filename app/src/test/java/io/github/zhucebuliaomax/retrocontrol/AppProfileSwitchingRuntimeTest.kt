@@ -4,6 +4,8 @@ import android.content.Intent
 import android.content.SharedPreferences
 import io.github.zhucebuliaomax.retrocontrol.data.AppControlProfile
 import io.github.zhucebuliaomax.retrocontrol.data.BuiltInFanCurve
+import io.github.zhucebuliaomax.retrocontrol.data.ButtonLayoutProfileCatalog
+import io.github.zhucebuliaomax.retrocontrol.data.ControlConfigRepository
 import io.github.zhucebuliaomax.retrocontrol.data.ControlPreset
 import io.github.zhucebuliaomax.retrocontrol.data.ControlPresetCatalog
 import io.github.zhucebuliaomax.retrocontrol.data.ControlPresetConfig
@@ -12,10 +14,28 @@ import io.github.zhucebuliaomax.retrocontrol.data.FanCurveCatalog
 import io.github.zhucebuliaomax.retrocontrol.data.FanSelectionConfig
 import io.github.zhucebuliaomax.retrocontrol.data.FanSelectionPreferences
 import io.github.zhucebuliaomax.retrocontrol.data.FanSelectionSource
+import io.github.zhucebuliaomax.retrocontrol.data.JoystickProfileCatalog
+import io.github.zhucebuliaomax.retrocontrol.data.PackageMetadata
+import io.github.zhucebuliaomax.retrocontrol.data.PackageMetadataCache
+import io.github.zhucebuliaomax.retrocontrol.data.PerformanceProfileConfig
 import io.github.zhucebuliaomax.retrocontrol.data.Prefs
+import io.github.zhucebuliaomax.retrocontrol.service.AdaptiveForegroundPollPolicy
+import io.github.zhucebuliaomax.retrocontrol.service.ForegroundActivityEvent
+import io.github.zhucebuliaomax.retrocontrol.service.ForegroundAppMonitor
 import io.github.zhucebuliaomax.retrocontrol.service.ForegroundAppResolver
+import io.github.zhucebuliaomax.retrocontrol.service.ForegroundEventStream
 import io.github.zhucebuliaomax.retrocontrol.service.TileSyncEchoTracker
 import io.github.zhucebuliaomax.retrocontrol.service.shouldResumeRuntimeForScreenAction
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -485,6 +505,279 @@ class AppProfileSwitchingRuntimeTest {
             readWindowLines = { listOf("  mCurrentFocus=Window{1 u0 com.legacy.app/.Main}") },
         )
         assertEquals("com.legacy.app", fromLegacyWindows)
+    }
+
+    @Test
+    fun foregroundAppResolver_parsesLineage24EventsLogLinesAndRejectsMalformed() {
+        assertEquals(
+            ForegroundActivityEvent.Resumed(0, "com.iisulauncher"),
+            ForegroundAppResolver.parseEventsLogLine(
+                "I/wm_set_resumed_activity: [0,com.iisulauncher/.launcher.MainActivity,resumeTopActivity - onActivityStateChanged]",
+            ),
+        )
+        assertEquals(
+            ForegroundActivityEvent.Resumed(10, "org.ppsspp.ppsspp"),
+            ForegroundAppResolver.parseEventsLogLine(
+                "12-09 01:58:33.348  1753  3702 I wm_set_resumed_activity: [10,org.ppsspp.ppsspp/org.ppsspp.ppsspp.PpssppActivity,setFocusedTask-alreadyTop]",
+            ),
+        )
+        assertEquals(
+            ForegroundActivityEvent.FocusedTaskChanged,
+            ForegroundAppResolver.parseEventsLogLine(
+                "I/wm_focused_root_task: [0,0,1,118,bringingFoundTaskToFront]",
+            ),
+        )
+        assertNull(ForegroundAppResolver.parseEventsLogLine("I/wm_set_resumed_activity: [-1,com.bad/.Main,x]"))
+        assertNull(ForegroundAppResolver.parseEventsLogLine("I/wm_set_resumed_activity: [0,nodot/.Main,x]"))
+        assertNull(ForegroundAppResolver.parseEventsLogLine("I/wm_set_resumed_activity: [0,com.foo..bar/.Main,x]"))
+        assertNull(ForegroundAppResolver.parseEventsLogLine("I/am_proc_start: [0,123,1000,com.foo]"))
+    }
+
+    @Test
+    fun adaptiveForegroundPollPolicy_backsOffWhenStableAndResetsOnSwitch() {
+        val policy = AdaptiveForegroundPollPolicy()
+        assertEquals(AdaptiveForegroundPollPolicy.FAST_INTERVAL_MS, policy.nextDelayMs("com.a", 0L))
+        // 3 fast polls after initial observation.
+        assertEquals(AdaptiveForegroundPollPolicy.FAST_INTERVAL_MS, policy.nextDelayMs("com.a", 1_500L))
+        assertEquals(AdaptiveForegroundPollPolicy.FAST_INTERVAL_MS, policy.nextDelayMs("com.a", 3_000L))
+        assertEquals(AdaptiveForegroundPollPolicy.FAST_INTERVAL_MS, policy.nextDelayMs("com.a", 4_500L))
+        // After 10s stable -> medium backoff.
+        assertEquals(AdaptiveForegroundPollPolicy.MEDIUM_INTERVAL_MS, policy.nextDelayMs("com.a", 10_000L))
+        // After 30s stable -> slow backoff.
+        assertEquals(AdaptiveForegroundPollPolicy.SLOW_INTERVAL_MS, policy.nextDelayMs("com.a", 30_000L))
+        // App switch immediately resets back to fast interval for 3 fast polls.
+        assertEquals(AdaptiveForegroundPollPolicy.FAST_INTERVAL_MS, policy.nextDelayMs("com.b", 34_000L))
+        assertEquals(AdaptiveForegroundPollPolicy.FAST_INTERVAL_MS, policy.nextDelayMs("com.b", 35_500L))
+        assertEquals(AdaptiveForegroundPollPolicy.FAST_INTERVAL_MS, policy.nextDelayMs("com.b", 37_000L))
+        assertEquals(AdaptiveForegroundPollPolicy.FAST_INTERVAL_MS, policy.nextDelayMs("com.b", 38_500L))
+        // Explicit resetToFast (e.g. unlock) resets back to fast interval even if package unchanged.
+        assertEquals(AdaptiveForegroundPollPolicy.SLOW_INTERVAL_MS, policy.nextDelayMs("com.b", 90_000L))
+        policy.resetToFast(95_000L)
+        assertEquals(AdaptiveForegroundPollPolicy.FAST_INTERVAL_MS, policy.nextDelayMs("com.b", 96_000L))
+    }
+
+    @Test
+    fun foregroundAppMonitor_eventStreamEmitsChangesAndHandlesFocusVerifyAndPause() = runBlocking {
+        val queue = LinkedBlockingQueue<String>()
+        val stopped = AtomicBoolean(false)
+        val closed = AtomicBoolean(false)
+        val resolveCalls = AtomicInteger(0)
+        val resolvedPkg = AtomicReference("com.initial.app")
+        val fakeStream = object : ForegroundEventStream {
+            override fun startStreaming(): Boolean {
+                stopped.set(false)
+                return true
+            }
+            override fun stopStreaming() {
+                stopped.set(true)
+                queue.offer("__STOP__")
+            }
+            override fun readLine(): String? {
+                val item = queue.take()
+                return if (item == "__STOP__") null else item
+            }
+            override fun close() {
+                closed.set(true)
+                queue.offer("__STOP__")
+            }
+        }
+        val emitted = mutableListOf<String?>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val monitor = ForegroundAppMonitor(
+            scope = scope,
+            ignoredPackages = setOf("io.github.zhucebuliaomax.retrocontrol", "com.android.systemui"),
+            currentUserId = 0,
+            resolveCurrentPackage = {
+                resolveCalls.incrementAndGet()
+                resolvedPkg.get()
+            },
+            eventStreamFactory = { fakeStream },
+            focusedTaskVerifyDelayMs = 40L,
+            onForegroundChanged = { pkg -> synchronized(emitted) { emitted.add(pkg) } },
+        )
+        try {
+            monitor.startOrResume()
+            // Wait for initial sync.
+            repeat(40) {
+                if (synchronized(emitted) { emitted.size >= 1 }) return@repeat
+                delay(15L)
+            }
+            assertEquals(listOf("com.initial.app"), synchronized(emitted) { emitted.toList() })
+            assertEquals(1, resolveCalls.get())
+
+            // Ignored package and wrong user must NOT emit.
+            queue.offer("I/wm_set_resumed_activity: [0,com.android.systemui/.Shade,x]")
+            queue.offer("I/wm_set_resumed_activity: [10,com.other.user/.Main,x]")
+            queue.offer("I/wm_set_resumed_activity: [0,org.ppsspp.ppsspp/.PpssppActivity,resume]")
+            repeat(40) {
+                if (synchronized(emitted) { emitted.size >= 2 }) return@repeat
+                delay(15L)
+            }
+            assertEquals(
+                listOf("com.initial.app", "org.ppsspp.ppsspp"),
+                synchronized(emitted) { emitted.toList() },
+            )
+            // Zero extra dumpsys calls for direct resumed event!
+            assertEquals(1, resolveCalls.get())
+
+            // FocusedTaskChanged without subsequent Resumed triggers one debounced dumpsys verify.
+            resolvedPkg.set("com.split.screen")
+            queue.offer("I/wm_focused_root_task: [0,0,2,1,focus]")
+            repeat(40) {
+                if (synchronized(emitted) { emitted.size >= 3 }) return@repeat
+                delay(15L)
+            }
+            assertEquals("com.split.screen", synchronized(emitted) { emitted.last() })
+            assertEquals(2, resolveCalls.get())
+
+            // Pause stops logcat streaming without closing persistent shell.
+            monitor.pause()
+            assertTrue(stopped.get())
+            assertFalse(closed.get())
+            assertEquals(ForegroundAppMonitor.Mode.IDLE, monitor.activeMode)
+
+            monitor.destroy()
+            assertTrue(closed.get())
+        } finally {
+            monitor.destroy()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun foregroundAppMonitor_fallsBackToAdaptivePollingWhenStreamUnavailable() = runBlocking {
+        val failingStream = object : ForegroundEventStream {
+            override fun startStreaming(): Boolean = false
+            override fun stopStreaming() = Unit
+            override fun readLine(): String? = null
+            override fun close() = Unit
+        }
+        val emitted = mutableListOf<String?>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val monitor = ForegroundAppMonitor(
+            scope = scope,
+            ignoredPackages = emptySet(),
+            resolveCurrentPackage = { "com.fallback.game" },
+            eventStreamFactory = { failingStream },
+            onForegroundChanged = { pkg -> synchronized(emitted) { emitted.add(pkg) } },
+        )
+        try {
+            monitor.startOrResume()
+            repeat(40) {
+                if (monitor.activeMode == ForegroundAppMonitor.Mode.ADAPTIVE_POLLING &&
+                    synchronized(emitted) { emitted.isNotEmpty() }
+                ) return@repeat
+                delay(15L)
+            }
+            assertEquals(ForegroundAppMonitor.Mode.ADAPTIVE_POLLING, monitor.activeMode)
+            assertEquals(listOf("com.fallback.game"), synchronized(emitted) { emitted.toList() })
+        } finally {
+            monitor.destroy()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun controlConfigRepository_cachesCatalogsAndDetectsWritesWithoutStaleReads() {
+        val prefs = InMemorySharedPreferences()
+        prefs.edit()
+            .putString(Prefs.FAN_CURVE_CATALOG, "fan_v1")
+            .putString(Prefs.FAN_MODE, BuiltInFanCurve.NORMAL.id)
+            .putString(Prefs.JOYSTICK_PROFILE_CATALOG, "joy_v1")
+            .putString(Prefs.BUTTON_LAYOUT_PROFILE_CATALOG, "btn_v1")
+            .putString(Prefs.PERFORMANCE_PROFILE_CATALOG, "perf_v1")
+            .putString(Prefs.PRESET_CATALOG, "preset_v1")
+            .putString(Prefs.SELECTED_GAME_PROFILE, ControlPresetCatalog.DEFAULT_ID)
+            .putString(Prefs.SELECTED_NON_GAME_PROFILE, ControlPresetCatalog.OTHER_APPS_ID)
+            .putString(Prefs.APP_PROFILE_CATALOG, "app_v1")
+            .apply()
+
+        val repo = ControlConfigRepository(
+            loadFan = { p ->
+                val mode = p.getString(Prefs.FAN_MODE, BuiltInFanCurve.NORMAL.id)
+                FanControlConfig(
+                    catalog = FanCurveCatalog(),
+                    activeProfileId = if (mode == "OFF") null else mode,
+                )
+            },
+            loadJoystick = { JoystickProfileCatalog() },
+            loadButtonLayout = { ButtonLayoutProfileCatalog() },
+            loadPerformance = { _, _ -> PerformanceProfileConfig() },
+            loadPresets = { _, _, _, _, _ -> gameAndOffPresets() },
+            loadAppProfiles = { p, _, _, _, _, _ ->
+                if (p.getString(Prefs.APP_PROFILE_CATALOG, null) == "app_v2") {
+                    mapOf("com.game.two" to AppControlProfile("com.game.two", fanCurveId = BuiltInFanCurve.QUIET.id))
+                } else {
+                    emptyMap()
+                }
+            },
+        )
+
+        val snap1 = repo.snapshot(prefs)
+        assertEquals(1L, snap1.version)
+        assertEquals(6, repo.totalCatalogDecodes)
+
+        // Repeated reads on unchanged prefs incur ZERO catalog decodes and return identical snapshot.
+        val snap2 = repo.snapshot(prefs)
+        assertEquals(snap1, snap2)
+        assertEquals(6, repo.totalCatalogDecodes)
+
+        // Changing only FAN_MODE updates activeProfileId WITHOUT re-decoding FAN_CURVE_CATALOG or other catalogs!
+        prefs.edit().putString(Prefs.FAN_MODE, BuiltInFanCurve.PERFORMANCE.id).apply()
+        val snap3 = repo.snapshot(prefs)
+        assertEquals(BuiltInFanCurve.PERFORMANCE.id, snap3.fanConfig.activeProfileId)
+        assertEquals(2L, snap3.version)
+        assertEquals(1, repo.fanCatalogDecodes)
+        assertEquals(6, repo.totalCatalogDecodes)
+
+        // Changing APP_PROFILE_CATALOG re-decodes ONLY app profiles (zero stale-read window).
+        prefs.edit().putString(Prefs.APP_PROFILE_CATALOG, "app_v2").apply()
+        val snap4 = repo.snapshot(prefs)
+        assertEquals(BuiltInFanCurve.QUIET.id, snap4.appProfiles["com.game.two"]?.fanCurveId)
+        assertEquals(3L, snap4.version)
+        assertEquals(2, repo.appProfileCatalogDecodes)
+        assertEquals(7, repo.totalCatalogDecodes)
+
+        // Switching to a distinct SharedPreferences instance isolates cache cleanly.
+        val otherPrefs = InMemorySharedPreferences()
+        val snapOther = repo.snapshot(otherPrefs)
+        assertTrue(snapOther.appProfiles.isEmpty())
+        assertTrue(snapOther.version > snap4.version)
+    }
+
+    @Test
+    fun packageMetadataCache_boundsCapacityEvictsLruAndInvalidatesOnPackageChange() {
+        val cache = PackageMetadataCache(maxEntries = 2)
+        var calls = 0
+        val loader: (String) -> PackageMetadata = { pkg ->
+            calls++
+            PackageMetadata(isGame = pkg.contains("game"), label = "Label:$pkg")
+        }
+
+        assertTrue(cache.isGame("com.game.a", loader))
+        assertEquals("Label:com.game.a", cache.label("com.game.a", loader))
+        assertEquals(1, calls)
+        assertEquals(1, cache.hitCount)
+
+        assertFalse(cache.isGame("com.tool.b", loader))
+        assertEquals(2, calls)
+        // Touch com.game.a so com.tool.b becomes LRU.
+        assertTrue(cache.isGame("com.game.a", loader))
+        // Insert com.game.c -> evicts com.tool.b.
+        assertTrue(cache.isGame("com.game.c", loader))
+        assertEquals(2, cache.size)
+        assertEquals(3, calls)
+
+        // com.game.a is still cached; com.tool.b must reload.
+        assertTrue(cache.isGame("com.game.a", loader))
+        assertEquals(3, calls)
+        assertFalse(cache.isGame("com.tool.b", loader))
+        assertEquals(4, calls)
+
+        // Invalidate triggers reload on next access.
+        cache.invalidate("com.tool.b")
+        assertFalse(cache.isGame("com.tool.b", loader))
+        assertEquals(5, calls)
     }
 
     private class InMemorySharedPreferences : SharedPreferences {

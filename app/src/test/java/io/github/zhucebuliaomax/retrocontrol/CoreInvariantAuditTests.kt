@@ -28,6 +28,8 @@ import io.github.zhucebuliaomax.retrocontrol.hardware.FanResponseController
 import io.github.zhucebuliaomax.retrocontrol.hardware.FanRuntimePolicy
 import io.github.zhucebuliaomax.retrocontrol.hardware.FanSensorHealth
 import io.github.zhucebuliaomax.retrocontrol.hardware.GamepadController
+import io.github.zhucebuliaomax.retrocontrol.hardware.JoystickFrameBuffer
+import io.github.zhucebuliaomax.retrocontrol.hardware.JoystickLedDiffPlanner
 import io.github.zhucebuliaomax.retrocontrol.hardware.JoystickLedUpdate
 import io.github.zhucebuliaomax.retrocontrol.hardware.KernelFanThermalController
 import io.github.zhucebuliaomax.retrocontrol.hardware.NativeFanZone
@@ -36,8 +38,10 @@ import io.github.zhucebuliaomax.retrocontrol.hardware.ThermalReading
 import io.github.zhucebuliaomax.retrocontrol.hardware.ThermalSnapshot
 import io.github.zhucebuliaomax.retrocontrol.hardware.buildJoystickLedWritePlan
 import io.github.zhucebuliaomax.retrocontrol.hardware.restoreNativeFanZones
+import io.github.zhucebuliaomax.retrocontrol.service.AdaptiveForegroundPollPolicy
 import io.github.zhucebuliaomax.retrocontrol.service.ForegroundAppResolver
 import io.github.zhucebuliaomax.retrocontrol.service.TileSyncEchoTracker
+import io.github.zhucebuliaomax.retrocontrol.ui.BoundedIconCache
 import io.github.zhucebuliaomax.retrocontrol.ui.uniqueImportedName
 import io.github.zhucebuliaomax.retrocontrol.util.formatTemperature
 import org.junit.Assert.assertEquals
@@ -982,5 +986,148 @@ class CoreInvariantAuditTests {
         // Must return immediately without invoking root shell on JVM.
         val cached = CpuFrequencyController.cachedPolicies()
         assertTrue(cached.isEmpty() || cached.all { it.id >= 0 })
+    }
+
+    // -------------------------------------------------------------------------
+    // Tier-B architectural optimization invariants (B-01 / B-02 / B-03 / B-04)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun testInvariant_boundedIconCacheNeverExceedsMaxEntriesUnderRandomizedLoad() {
+        val seed = 0xB010_0001L
+        val rng = SeededRandom(seed)
+        val capacity = 16
+        val cache = BoundedIconCache<String, Int>(maxEntries = capacity)
+
+        repeat(500) { step ->
+            val key = "pkg.${rng.nextInt(0, 48)}"
+            when (rng.nextInt(0, 4)) {
+                0, 1 -> cache.put(key, step)
+                2 -> cache.get(key)
+                3 -> cache.markMissing(key)
+                else -> cache.remove(key)
+            }
+            assertTrue(
+                "seed=$seed step=$step size=${cache.size} exceeded capacity=$capacity",
+                cache.size <= capacity,
+            )
+            if (cache.containsKey(key)) {
+                assertFalse("Cached key $key must not simultaneously be marked missing", cache.isMissing(key))
+            }
+        }
+    }
+
+    @Test
+    fun testInvariant_joystickLedDiffPlannerMatchesOracleAndPreservesUncommittedState() {
+        val seed = 0xB030_0003L
+        val rng = SeededRandom(seed)
+        val planner = JoystickLedDiffPlanner()
+        val frame = JoystickFrameBuffer()
+        val hwR = IntArray(JoystickFrameBuffer.LED_COUNT) { -1 }
+        val hwG = IntArray(JoystickFrameBuffer.LED_COUNT) { -1 }
+        val hwB = IntArray(JoystickFrameBuffer.LED_COUNT) { -1 }
+        val hwBr = IntArray(JoystickFrameBuffer.LED_COUNT) { -1 }
+
+        repeat(300) { step ->
+            frame.clear()
+            val force = rng.nextInt(0, 20) == 0
+            for (idx in 0 until JoystickFrameBuffer.LED_COUNT) {
+                when (rng.nextInt(0, 4)) {
+                    0 -> frame.set(
+                        idx,
+                        rng.nextInt(-20, 280),
+                        rng.nextInt(-20, 280),
+                        rng.nextInt(-20, 280),
+                        rng.nextInt(-20, 280),
+                    )
+                    1 -> frame.setColor(
+                        idx,
+                        rng.nextInt(0, 255),
+                        rng.nextInt(0, 255),
+                        rng.nextInt(0, 255),
+                    )
+                    2 -> frame.setBrightness(idx, rng.nextInt(0, 255))
+                    else -> Unit
+                }
+            }
+            val compact = planner.planCompactCommand(frame, force = force)
+            val fallback = planner.planFallbackScript(frame, force = force)
+            assertEquals(
+                "seed=$seed step=$step compact/fallback emptiness mismatch",
+                compact.isEmpty(),
+                fallback.isEmpty(),
+            )
+            val simulateWriteSuccess = rng.nextInt(0, 5) != 0
+            if (simulateWriteSuccess) {
+                // Apply planned commands to oracle hardware model and commit planner.
+                if (compact.isNotEmpty()) {
+                    compact.split(';').forEach { part ->
+                        val tokens = part.split(' ')
+                        val idx = tokens[1].toInt()
+                        if (tokens[0] == "c") {
+                            hwR[idx] = tokens[2].toInt()
+                            hwG[idx] = tokens[3].toInt()
+                            hwB[idx] = tokens[4].toInt()
+                        } else if (tokens[0] == "b") {
+                            hwBr[idx] = tokens[2].toInt()
+                        }
+                    }
+                    planner.commit(frame)
+                }
+                // After successful apply+commit, oracle hardware must match every requested channel.
+                for (idx in 0 until JoystickFrameBuffer.LED_COUNT) {
+                    val bit = 1 shl idx
+                    if ((frame.colorMask and bit) != 0) {
+                        assertEquals("seed=$seed step=$step idx=$idx R mismatch", frame.red[idx], hwR[idx])
+                        assertEquals("seed=$seed step=$step idx=$idx G mismatch", frame.green[idx], hwG[idx])
+                        assertEquals("seed=$seed step=$step idx=$idx B mismatch", frame.blue[idx], hwB[idx])
+                    }
+                    if ((frame.brightnessMask and bit) != 0) {
+                        assertEquals("seed=$seed step=$step idx=$idx Br mismatch", frame.brightness[idx], hwBr[idx])
+                    }
+                }
+            } else {
+                // Uncommitted failed write must NOT advance planner cache; re-planning same frame
+                // must still emit identical commands.
+                val retryCompact = planner.planCompactCommand(frame, force = force)
+                assertEquals("seed=$seed step=$step uncommitted retry mismatch", compact, retryCompact)
+            }
+        }
+    }
+
+    @Test
+    fun testInvariant_adaptiveForegroundPollPolicyMonotonicBackoffAndBoundedIntervals() {
+        val seed = 0xB020_0002L
+        val rng = SeededRandom(seed)
+        val policy = AdaptiveForegroundPollPolicy()
+        var nowMs = 0L
+        var prevPkg: String? = null
+        var prevDelay = AdaptiveForegroundPollPolicy.FAST_INTERVAL_MS
+
+        repeat(400) { step ->
+            val dt = rng.nextInt(500, 12_000).toLong()
+            nowMs += dt
+            val switched = rng.nextInt(0, 12) == 0
+            val pkg = if (switched || prevPkg == null) "com.app.${rng.nextInt(0, 20)}" else prevPkg
+            val delayMs = policy.nextDelayMs(pkg, nowMs)
+            assertTrue(
+                "seed=$seed step=$step delay out of bounds: $delayMs",
+                delayMs in AdaptiveForegroundPollPolicy.FAST_INTERVAL_MS..AdaptiveForegroundPollPolicy.SLOW_INTERVAL_MS,
+            )
+            if (pkg == prevPkg) {
+                assertTrue(
+                    "seed=$seed step=$step backoff must be monotonically non-decreasing for same package ($prevDelay -> $delayMs)",
+                    delayMs >= prevDelay,
+                )
+            } else {
+                assertEquals(
+                    "seed=$seed step=$step package change must reset to FAST interval",
+                    AdaptiveForegroundPollPolicy.FAST_INTERVAL_MS,
+                    delayMs,
+                )
+            }
+            prevPkg = pkg
+            prevDelay = delayMs
+        }
     }
 }
