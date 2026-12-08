@@ -33,7 +33,14 @@ object ForegroundAppResolver {
     private fun parsePackage(lines: List<String>, fieldPriority: List<String>): String? =
         fieldPriority.firstNotNullOfOrNull { field ->
             lines.firstNotNullOfOrNull { line ->
-                if (field in line) componentPattern.find(line)?.groupValues?.get(1) else null
+                val tokenIdx = line.indexOf(field)
+                if (tokenIdx >= 0) {
+                    componentPattern.find(line.substring(tokenIdx + field.length))
+                        ?.groupValues
+                        ?.get(1)
+                } else {
+                    null
+                }
             }
         }
 

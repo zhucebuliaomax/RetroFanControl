@@ -77,6 +77,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -147,9 +148,11 @@ import io.github.zhucebuliaomax.retrocontrol.feature.joystick.JoystickProfilesSe
 import io.github.zhucebuliaomax.retrocontrol.feature.joystick.AddJoystickProfileButton
 import io.github.zhucebuliaomax.retrocontrol.feature.joystick.JoystickRgbMode
 import io.github.zhucebuliaomax.retrocontrol.feature.joystick.R as JoystickR
+import io.github.zhucebuliaomax.retrocontrol.hardware.TelemetrySnapshot
 import io.github.zhucebuliaomax.retrocontrol.service.SystemControlService
 import io.github.zhucebuliaomax.retrocontrol.tile.OverlayPermissionActivity
 import io.github.zhucebuliaomax.retrocontrol.util.formatFanPercent
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -265,27 +268,37 @@ fun DashboardScreen(
     var overlayPermissionGranted by remember {
         mutableStateOf(Settings.canDrawOverlays(context))
     }
-    val fanProfileIds = state.fanConfig.catalog.profiles.map { it.id }
+    val fanProfileIds = remember(state.fanConfig.catalog.profiles) {
+        state.fanConfig.catalog.profiles.map { it.id }
+    }
     val fanProfileFocusRequesters = remember(fanProfileIds) {
         List(fanProfileIds.size + 1) { FocusRequester() }
     }
     val addCurveFocusRequester = remember { FocusRequester() }
-    val joystickProfileIds = state.joystickProfiles.profiles.map { it.id }
+    val joystickProfileIds = remember(state.joystickProfiles.profiles) {
+        state.joystickProfiles.profiles.map { it.id }
+    }
     val joystickProfileFocusRequesters = remember(joystickProfileIds) {
         List(joystickProfileIds.size + 1) { FocusRequester() }
     }
     val addJoystickProfileFocusRequester = remember { FocusRequester() }
-    val buttonLayoutProfileIds = state.buttonLayoutProfiles.profiles.map { it.id }
+    val buttonLayoutProfileIds = remember(state.buttonLayoutProfiles.profiles) {
+        state.buttonLayoutProfiles.profiles.map { it.id }
+    }
     val buttonLayoutProfileFocusRequesters = remember(buttonLayoutProfileIds) {
         List(buttonLayoutProfileIds.size) { FocusRequester() }
     }
     val addButtonLayoutProfileFocusRequester = remember { FocusRequester() }
-    val performanceProfileIds = state.performanceProfiles.profiles.map { it.id }
+    val performanceProfileIds = remember(state.performanceProfiles.profiles) {
+        state.performanceProfiles.profiles.map { it.id }
+    }
     val performanceProfileFocusRequesters = remember(performanceProfileIds) {
         List(performanceProfileIds.size) { FocusRequester() }
     }
     val addPerformanceProfileFocusRequester = remember { FocusRequester() }
-    val presetIds = state.presetConfig.catalog.presets.map { it.id }
+    val presetIds = remember(state.presetConfig.catalog.presets) {
+        state.presetConfig.catalog.presets.map { it.id }
+    }
     val presetFocusRequesters = remember(presetIds) {
         List(presetIds.size) { FocusRequester() }
     }
@@ -329,7 +342,6 @@ fun DashboardScreen(
         }
     }
 
-    val thermal = state.telemetry.thermal
     val pressBackAgainToExit = stringResource(R.string.press_back_again_to_exit)
     val offName = stringResource(R.string.fan_mode_off)
     val joystickOffName = stringResource(JoystickR.string.joystick_off)
@@ -359,32 +371,60 @@ fun DashboardScreen(
                 brightness = profile.brightness,
             )
         }
-    val presetItems = state.presetConfig.catalog.presets.map { preset ->
-        PresetListItemUiState(
-            id = preset.id,
-            name = preset.displayName(context),
-            isDefault = preset.id in ControlPresetCatalog.factoryIds,
-            fanCurveName = fanCurveName(preset.fanCurveId),
-            joystickProfileName = joystickProfileName(preset.joystickId),
-            buttonLayoutName = buttonLayoutProfileName(preset.buttonLayoutId),
-            performanceProfileName = performanceProfileName(preset.performanceProfileId),
-        )
+    val presetItems = remember(
+        state.presetConfig.catalog.presets,
+        state.fanConfig.catalog,
+        state.joystickProfiles,
+        state.buttonLayoutProfiles,
+        state.performanceProfiles,
+        context,
+        offName,
+        joystickOffName,
+        unmanagedButtonLayoutName,
+        stockPerformanceName,
+    ) {
+        state.presetConfig.catalog.presets.map { preset ->
+            PresetListItemUiState(
+                id = preset.id,
+                name = preset.displayName(context),
+                isDefault = preset.id in ControlPresetCatalog.factoryIds,
+                fanCurveName = fanCurveName(preset.fanCurveId),
+                joystickProfileName = joystickProfileName(preset.joystickId),
+                buttonLayoutName = buttonLayoutProfileName(preset.buttonLayoutId),
+                performanceProfileName = performanceProfileName(preset.performanceProfileId),
+            )
+        }
     }
-    val appsWithProfileSummaries = state.installedApps.map { app ->
-        val profile = state.appProfiles[app.packageName]
-        val effectivePreset = AppProfilePreferences.effectivePreset(
-            profile = profile,
-            presetConfig = state.presetConfig,
-            isGame = app.isGame,
-        )
-        val summary = buildList {
-            add(effectivePreset.displayName(context))
-            profile?.fanCurveId?.let { add(fanCurveName(it)) }
-            profile?.joystickId?.let { add(joystickProfileName(it)) }
-            profile?.buttonLayoutId?.let { add(buttonLayoutProfileName(it)) }
-            profile?.performanceProfileId?.let { add(performanceProfileName(it)) }
-        }.joinToString(" · ")
-        app.copy(profileSummary = summary)
+    val appsWithProfileSummaries = remember(
+        state.installedApps,
+        state.appProfiles,
+        state.presetConfig,
+        state.fanConfig.catalog,
+        state.joystickProfiles,
+        state.buttonLayoutProfiles,
+        state.performanceProfiles,
+        context,
+        offName,
+        joystickOffName,
+        unmanagedButtonLayoutName,
+        stockPerformanceName,
+    ) {
+        state.installedApps.map { app ->
+            val profile = state.appProfiles[app.packageName]
+            val effectivePreset = AppProfilePreferences.effectivePreset(
+                profile = profile,
+                presetConfig = state.presetConfig,
+                isGame = app.isGame,
+            )
+            val summary = buildList {
+                add(effectivePreset.displayName(context))
+                profile?.fanCurveId?.let { add(fanCurveName(it)) }
+                profile?.joystickId?.let { add(joystickProfileName(it)) }
+                profile?.buttonLayoutId?.let { add(buttonLayoutProfileName(it)) }
+                profile?.performanceProfileId?.let { add(performanceProfileName(it)) }
+            }.joinToString(" · ")
+            app.copy(profileSummary = summary)
+        }
     }
 
     fun encodedPreset(presetId: String): String? {
@@ -571,16 +611,17 @@ fun DashboardScreen(
         controlFocusRequesters = controlFocusRequesters,
         settingsPageFocusRequesters = settingsPageFocusRequesters,
         fanContent = {
+            val fanProfileItems = remember(state.fanConfig.catalog.profiles, context) {
+                state.fanConfig.catalog.profiles.map { profile ->
+                    FanProfileItemUiState(
+                        id = profile.id,
+                        name = profile.displayName(context),
+                        controlPointCount = profile.points.size,
+                    )
+                }
+            }
             FanProfilesSection(
-                state = FanProfileSectionState(
-                    profiles = state.fanConfig.catalog.profiles.map { profile ->
-                        FanProfileItemUiState(
-                            id = profile.id,
-                            name = profile.displayName(context),
-                            controlPointCount = profile.points.size,
-                        )
-                    },
-                ),
+                state = FanProfileSectionState(profiles = fanProfileItems),
                 onProfileSelected = { profileId ->
                     editingProfileId = profileId
                 },
@@ -632,8 +673,8 @@ fun DashboardScreen(
             )
         },
         joystickContent = {
-            JoystickProfilesSection(
-                profiles = state.joystickProfiles.profiles.map { profile ->
+            val joystickProfileItems = remember(state.joystickProfiles.profiles) {
+                state.joystickProfiles.profiles.map { profile ->
                     JoystickProfileUiState(
                         id = profile.id,
                         name = profile.name,
@@ -643,7 +684,10 @@ fun DashboardScreen(
                         blue = profile.blue,
                         brightness = profile.brightness,
                     )
-                },
+                }
+            }
+            JoystickProfilesSection(
+                profiles = joystickProfileItems,
                 onProfileSelected = { editingJoystickProfileId = it },
                 onDeleteProfile = vm::deleteJoystickProfile,
                 offModifier = Modifier
@@ -735,14 +779,17 @@ fun DashboardScreen(
         presetContent = {
             val gameProfile = state.presetConfig.defaultPreset(true)
             val nonGameProfile = state.presetConfig.defaultPreset(false)
+            val presetProfileChoices = remember(state.presetConfig.catalog.presets, context) {
+                state.presetConfig.catalog.presets.map {
+                    AppProfileChoice(it.id, it.displayName(context))
+                }
+            }
             DefaultProfileSection(
                 gameProfileId = gameProfile.id,
                 gameProfileName = gameProfile.displayName(context),
                 nonGameProfileId = nonGameProfile.id,
                 nonGameProfileName = nonGameProfile.displayName(context),
-                profileChoices = state.presetConfig.catalog.presets.map {
-                    AppProfileChoice(it.id, it.displayName(context))
-                },
+                profileChoices = presetProfileChoices,
                 onDefaultProfileSelected = { isGame, id ->
                     vm.selectDefaultProfile(isGame, id)
                 },
@@ -1421,7 +1468,8 @@ fun DashboardScreen(
             profileName = profile.displayName(context),
             points = profile.points,
             defaultPoints = profile.defaultPoints,
-            currentTempC = thermal.controlTempC,
+            telemetryFlow = vm.telemetry,
+            tempSelector = { it.thermal.controlTempC },
             onPointsChanged = { vm.setFanCurve(profile.id, it) },
             onSetDefault = { vm.setFanCurveAsDefault(profile.id, it) },
             onReset = { vm.resetFanCurve(profile.id) },
@@ -1448,7 +1496,8 @@ fun DashboardScreen(
             ),
             points = profile.points,
             defaultPoints = profile.defaultPoints,
-            currentTempC = thermal.usb?.tempC ?: 0.0,
+            telemetryFlow = vm.telemetry,
+            tempSelector = { it.thermal.usb?.tempC ?: 0.0 },
             onPointsChanged = vm::setUsbThermalFanCurve,
             onSetDefault = vm::setUsbThermalFanCurveAsDefault,
             onReset = vm::resetUsbThermalFanCurve,
@@ -1630,7 +1679,8 @@ private fun FanCurveEditorDialog(
     profileName: String,
     points: List<FanCurvePoint>,
     defaultPoints: List<FanCurvePoint>,
-    currentTempC: Double,
+    telemetryFlow: StateFlow<TelemetrySnapshot>,
+    tempSelector: (TelemetrySnapshot) -> Double,
     onPointsChanged: (List<FanCurvePoint>) -> Unit,
     onSetDefault: (List<FanCurvePoint>) -> Unit,
     onReset: () -> Unit,
@@ -1704,7 +1754,8 @@ private fun FanCurveEditorDialog(
                             modifier = modifier,
                             points = draft,
                             selectedIndex = selectedIndex,
-                            currentTempC = currentTempC,
+                            telemetryFlow = telemetryFlow,
+                            tempSelector = tempSelector,
                             onSelectedIndexChanged = { selectedIndex = it },
                             onCommit = { onPointsChanged(draft.toList()) },
                             onSetDefault = {
@@ -1826,7 +1877,8 @@ private fun CurveGraphPanel(
     modifier: Modifier,
     points: MutableList<FanCurvePoint>,
     selectedIndex: Int,
-    currentTempC: Double,
+    telemetryFlow: StateFlow<TelemetrySnapshot>,
+    tempSelector: (TelemetrySnapshot) -> Double,
     onSelectedIndexChanged: (Int) -> Unit,
     onCommit: () -> Unit,
     onSetDefault: () -> Unit,
@@ -1855,7 +1907,8 @@ private fun CurveGraphPanel(
                 .weight(1f),
             points = points,
             selectedIndex = selectedIndex,
-            currentTempC = currentTempC,
+            telemetryFlow = telemetryFlow,
+            tempSelector = tempSelector,
             onSelectedIndexChanged = onSelectedIndexChanged,
             onCommit = onCommit,
         )
@@ -2169,10 +2222,14 @@ private fun CurveGraph(
     modifier: Modifier,
     points: MutableList<FanCurvePoint>,
     selectedIndex: Int,
-    currentTempC: Double,
+    telemetryFlow: StateFlow<TelemetrySnapshot>,
+    tempSelector: (TelemetrySnapshot) -> Double,
     onSelectedIndexChanged: (Int) -> Unit,
     onCommit: () -> Unit,
 ) {
+    val telemetryState = telemetryFlow.collectAsStateWithLifecycle()
+    val currentOnSelectedIndexChanged by rememberUpdatedState(onSelectedIndexChanged)
+    val currentOnCommit by rememberUpdatedState(onCommit)
     var graphSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
     val hitRadius = with(density) { 24.dp.toPx() }
@@ -2230,14 +2287,32 @@ private fun CurveGraph(
         val updated = (points + FanCurvePoint(temp, speedPercent)).sortedBy { it.tempC }
         points.clear()
         points.addAll(updated)
-        onSelectedIndexChanged(points.indexOfFirst { it.tempC == temp })
-        onCommit()
+        currentOnSelectedIndexChanged(points.indexOfFirst { it.tempC == temp })
+        currentOnCommit()
     }
 
-    val displayedPoints = points.toList()
     val primary = MaterialTheme.colorScheme.primary
     val onSurface = MaterialTheme.colorScheme.onSurfaceVariant
     val error = MaterialTheme.colorScheme.error
+    val labelPaint = remember {
+        android.graphics.Paint().apply {
+            color = android.graphics.Color.argb(170, 210, 210, 210)
+            textSize = 20f
+            isAntiAlias = true
+        }
+    }
+    val dashedPathEffect = remember {
+        PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+    }
+    val curvePath = remember { Path() }
+    val curveStroke = remember { Stroke(5f, cap = StrokeCap.Round) }
+    val sortedPointsBuffer = remember { ArrayList<FanCurvePoint>() }
+    val gridColor = remember(onSurface) { onSurface.copy(alpha = 0.09f) }
+    val extensionColor = remember(primary) { primary.copy(alpha = 0.48f) }
+    val pointHaloColor = remember(primary) { primary.copy(alpha = 0.24f) }
+    val tempLineColor = remember(error) { error.copy(alpha = 0.75f) }
+    val tempLabels = remember { (20..100 step 10).map { it to "$it°" } }
+    val percentLabels = remember { (0..100 step 25).map { it to "$it%" } }
 
     Canvas(
         modifier = modifier
@@ -2255,19 +2330,32 @@ private fun CurveGraph(
                     }
                     if (dragStart == null) {
                         if (hit >= 0) {
-                            onSelectedIndexChanged(hit)
+                            currentOnSelectedIndexChanged(hit)
                         } else {
                             addPoint(down.position, size)
                         }
                     } else if (hit >= 0 && hit in points.indices) {
-                        onSelectedIndexChanged(hit)
-                        points[hit] = positionToPoint(dragStart.position, hit, size)
-                        onCommit()
-                        drag(dragStart.id) { change ->
-                            if (hit in points.indices) {
-                                points[hit] = positionToPoint(change.position, hit, size)
-                                onCommit()
-                                change.consume()
+                        currentOnSelectedIndexChanged(hit)
+                        var changed = false
+                        val initialUpdated = positionToPoint(dragStart.position, hit, size)
+                        if (initialUpdated != points[hit]) {
+                            points[hit] = initialUpdated
+                            changed = true
+                        }
+                        try {
+                            drag(dragStart.id) { change ->
+                                if (hit in points.indices) {
+                                    val updated = positionToPoint(change.position, hit, size)
+                                    if (updated != points[hit]) {
+                                        points[hit] = updated
+                                        changed = true
+                                    }
+                                    change.consume()
+                                }
+                            }
+                        } finally {
+                            if (changed) {
+                                currentOnCommit()
                             }
                         }
                     }
@@ -2279,45 +2367,53 @@ private fun CurveGraph(
         fun tempToX(temp: Float) = padLeft + (temp - 20f) / 80f * graphW
         fun percentToY(percent: Float) = padTop + graphH - percent / 100f * graphH
 
-        val labelPaint = android.graphics.Paint().apply {
-            color = android.graphics.Color.argb(170, 210, 210, 210)
-            textSize = 20f
-            isAntiAlias = true
-        }
-        for (temp in 20..100 step 10) {
+        for (i in tempLabels.indices) {
+            val (temp, label) = tempLabels[i]
             val x = tempToX(temp.toFloat())
             drawLine(
-                onSurface.copy(alpha = 0.09f),
+                gridColor,
                 Offset(x, padTop),
                 Offset(x, size.height - padBottom),
             )
             drawContext.canvas.nativeCanvas.drawText(
-                "$temp°",
+                label,
                 x - 12f,
                 size.height - 7f,
                 labelPaint,
             )
         }
-        for (percent in 0..100 step 25) {
+        for (i in percentLabels.indices) {
+            val (percent, label) = percentLabels[i]
             val y = percentToY(percent.toFloat())
             drawLine(
-                onSurface.copy(alpha = 0.09f),
+                gridColor,
                 Offset(padLeft, y),
                 Offset(size.width - padRight, y),
             )
             drawContext.canvas.nativeCanvas.drawText(
-                "$percent%",
+                label,
                 3f,
                 y + 6f,
                 labelPaint,
             )
         }
 
-        if (displayedPoints.isNotEmpty()) {
-            val first = displayedPoints.first()
-            val last = displayedPoints.last()
-            val dashedPathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
-            val extensionColor = primary.copy(alpha = 0.48f)
+        sortedPointsBuffer.clear()
+        var alreadySorted = true
+        for (i in 0 until points.size) {
+            val pt = points[i]
+            if (i > 0 && pt.tempC < sortedPointsBuffer[i - 1].tempC) {
+                alreadySorted = false
+            }
+            sortedPointsBuffer.add(pt)
+        }
+        if (!alreadySorted) {
+            sortedPointsBuffer.sortBy { it.tempC }
+        }
+
+        if (sortedPointsBuffer.isNotEmpty()) {
+            val first = sortedPointsBuffer.first()
+            val last = sortedPointsBuffer.last()
             if (first.tempC > 20) {
                 val firstX = tempToX(first.tempC.toFloat())
                 val zeroY = percentToY(0f)
@@ -2348,32 +2444,33 @@ private fun CurveGraph(
             }
         }
 
-        if (displayedPoints.size >= 2) {
-            val path = Path()
-            displayedPoints.forEachIndexed { index, point ->
-                val offset = Offset(
-                    tempToX(point.tempC.toFloat()),
-                    percentToY(point.speedPercent.toFloat()),
-                )
-                if (index == 0) path.moveTo(offset.x, offset.y)
-                else path.lineTo(offset.x, offset.y)
+        if (sortedPointsBuffer.size >= 2) {
+            curvePath.rewind()
+            for (index in sortedPointsBuffer.indices) {
+                val point = sortedPointsBuffer[index]
+                val x = tempToX(point.tempC.toFloat())
+                val y = percentToY(point.speedPercent.toFloat())
+                if (index == 0) curvePath.moveTo(x, y)
+                else curvePath.lineTo(x, y)
             }
-            drawPath(path, primary, style = Stroke(5f, cap = StrokeCap.Round))
+            drawPath(curvePath, primary, style = curveStroke)
         }
-        displayedPoints.forEachIndexed { index, point ->
+        for (index in sortedPointsBuffer.indices) {
+            val point = sortedPointsBuffer[index]
             val center = Offset(
                 tempToX(point.tempC.toFloat()),
                 percentToY(point.speedPercent.toFloat()),
             )
             val selected = index == selectedIndex
-            drawCircle(primary.copy(alpha = 0.24f), if (selected) 22f else 17f, center)
+            drawCircle(pointHaloColor, if (selected) 22f else 17f, center)
             drawCircle(primary, if (selected) 13f else 10f, center)
             drawCircle(Color.White, 4.5f, center)
         }
+        val currentTempC = tempSelector(telemetryState.value)
         if (currentTempC in 20.0..100.0) {
             val x = tempToX(currentTempC.toFloat())
             drawLine(
-                error.copy(alpha = 0.75f),
+                tempLineColor,
                 Offset(x, padTop),
                 Offset(x, size.height - padBottom),
                 strokeWidth = 2f,
@@ -2390,6 +2487,16 @@ private fun ControlPointList(
     onSelectedIndexChanged: (Int) -> Unit,
     onCommit: () -> Unit,
 ) {
+    val latestOnCommit by rememberUpdatedState(onCommit)
+    var pendingSliderCommit by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (pendingSliderCommit) {
+                pendingSliderCommit = false
+                latestOnCommit()
+            }
+        }
+    }
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()),
     ) {
@@ -2429,6 +2536,7 @@ private fun ControlPointList(
                                 onClick = {
                                     points.removeAt(index)
                                     onSelectedIndexChanged(-1)
+                                    pendingSliderCommit = false
                                     onCommit()
                                 },
                                 modifier = Modifier.size(28.dp),
@@ -2444,17 +2552,29 @@ private fun ControlPointList(
                     Slider(
                         value = point.tempC.toFloat(),
                         onValueChange = { value ->
-                            val min = if (index > 0) points[index - 1].tempC + 1 else 20
-                            val max = if (index < points.lastIndex) {
-                                points[index + 1].tempC - 1
-                            } else {
-                                100
+                            if (index in points.indices) {
+                                val min = if (index > 0) points[index - 1].tempC + 1 else 20
+                                val max = if (index < points.lastIndex) {
+                                    points[index + 1].tempC - 1
+                                } else {
+                                    100
+                                }
+                                val current = points[index]
+                                val updated = current.copy(
+                                    tempC = value.roundToInt().coerceIn(min, max)
+                                )
+                                if (updated != current) {
+                                    points[index] = updated
+                                    pendingSliderCommit = true
+                                }
+                                onSelectedIndexChanged(index)
                             }
-                            points[index] = point.copy(
-                                tempC = value.roundToInt().coerceIn(min, max)
-                            )
-                            onSelectedIndexChanged(index)
-                            onCommit()
+                        },
+                        onValueChangeFinished = {
+                            if (pendingSliderCommit) {
+                                pendingSliderCommit = false
+                                onCommit()
+                            }
                         },
                         valueRange = 20f..100f,
                         modifier = Modifier.height(28.dp),
@@ -2462,14 +2582,26 @@ private fun ControlPointList(
                     Slider(
                         value = point.speedPercent.toFloat(),
                         onValueChange = { value ->
-                            points[index] = point.copy(
-                                speedPercent = (value / 5f)
-                                    .roundToInt()
-                                    .times(5)
-                                    .coerceIn(0, 100)
-                            )
-                            onSelectedIndexChanged(index)
-                            onCommit()
+                            if (index in points.indices) {
+                                val current = points[index]
+                                val updated = current.copy(
+                                    speedPercent = (value / 5f)
+                                        .roundToInt()
+                                        .times(5)
+                                        .coerceIn(0, 100)
+                                )
+                                if (updated != current) {
+                                    points[index] = updated
+                                    pendingSliderCommit = true
+                                }
+                                onSelectedIndexChanged(index)
+                            }
+                        },
+                        onValueChangeFinished = {
+                            if (pendingSliderCommit) {
+                                pendingSliderCommit = false
+                                onCommit()
+                            }
                         },
                         valueRange = 0f..100f,
                         steps = 19,
@@ -2498,6 +2630,7 @@ private fun ControlPointList(
                     points.clear()
                     points.addAll(updated)
                     onSelectedIndexChanged(points.indexOfFirst { it.tempC == temp })
+                    pendingSliderCommit = false
                     onCommit()
                 }
             },

@@ -126,13 +126,18 @@ object JoystickSelectionPreferences {
 }
 
 object JoystickProfilePreferences {
+    private data class DecodedCatalog(
+        val catalog: JoystickProfileCatalog,
+        val hasLegacyArchivedField: Boolean,
+    )
+
     fun load(prefs: SharedPreferences): JoystickProfileCatalog {
         val stored = prefs.getString(Prefs.JOYSTICK_PROFILE_CATALOG, null)
-        val decoded = stored?.let(::decode) ?: JoystickProfileCatalog()
+        val decoded = stored?.let(::decode) ?: DecodedCatalog(JoystickProfileCatalog(), false)
         val normalized = JoystickProfileCatalog(
-            decoded.profiles.distinctBy(JoystickProfile::id).map(JoystickProfile::normalized)
+            decoded.catalog.profiles.distinctBy(JoystickProfile::id).map(JoystickProfile::normalized)
         )
-        if (stored == null || hasLegacyArchivedField(stored) || decoded != normalized) {
+        if (stored == null || decoded.hasLegacyArchivedField || decoded.catalog != normalized) {
             persist(prefs, normalized)
         }
         return normalized
@@ -142,9 +147,10 @@ object JoystickProfilePreferences {
         val current = load(prefs)
         val template = current.profiles.lastOrNull()
         val id = "joystick-${UUID.randomUUID()}"
-        val profile = (template ?: JoystickProfile(id = id, name = name)).copy(
+        val cleanName = name.trim().take(40).ifBlank { "New profile" }
+        val profile = (template ?: JoystickProfile(id = id, name = cleanName)).copy(
             id = id,
-            name = name.trim().take(40).ifBlank { "New profile" },
+            name = cleanName,
             brightness = DEFAULT_JOYSTICK_BRIGHTNESS,
         )
         return current.plus(profile).also { persist(prefs, it) } to id
@@ -258,18 +264,13 @@ object JoystickProfilePreferences {
         return JSONObject().put("profiles", profiles).toString()
     }
 
-    private fun hasLegacyArchivedField(value: String): Boolean = runCatching {
-        val entries = JSONObject(value).getJSONArray("profiles")
-        (0 until entries.length()).any { index ->
-            entries.getJSONObject(index).has("archived")
-        }
-    }.getOrDefault(false)
-
-    private fun decode(serialized: String): JoystickProfileCatalog = runCatching {
+    private fun decode(serialized: String): DecodedCatalog = runCatching {
         val array = JSONObject(serialized).getJSONArray("profiles")
+        var hasLegacyArchived = false
         val profiles = buildList {
             repeat(array.length()) { index ->
                 val item = array.getJSONObject(index)
+                if (item.has("archived")) hasLegacyArchived = true
                 if (item.optBoolean("archived", false)) return@repeat
                 val id = item.optString("id").takeIf(String::isNotBlank) ?: return@repeat
                 val name = item.optString("name").takeIf(String::isNotBlank) ?: return@repeat
@@ -291,8 +292,8 @@ object JoystickProfilePreferences {
                 )
             }
         }
-        JoystickProfileCatalog(profiles)
-    }.getOrElse { JoystickProfileCatalog() }
+        DecodedCatalog(JoystickProfileCatalog(profiles), hasLegacyArchived)
+    }.getOrElse { DecodedCatalog(JoystickProfileCatalog(), false) }
 }
 
 object AmbilightPreferences {

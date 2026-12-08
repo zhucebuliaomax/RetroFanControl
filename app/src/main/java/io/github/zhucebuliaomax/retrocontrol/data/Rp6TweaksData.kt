@@ -266,6 +266,7 @@ object Launcher3PrefsEditor {
     private val circleIconShapeLineRegex = Regex(
         """[ \t]*<string\s+name="icon_shape_model">circle</string>\r?\n?"""
     )
+    private val emptyMapTagRegex = Regex("""<map\s*/>""")
 
     fun isFixedLandscapeDisabled(xml: String): Boolean {
         val match = fixedLandscapeTagRegex.find(xml) ?: return false
@@ -346,7 +347,8 @@ object Launcher3PrefsEditor {
             xml,
             """    <string name="icon_shape_model">circle</string>""",
         )
-        return updated to true
+        val applied = updated != xml && updated.contains("""name="icon_shape_model"""")
+        return updated to applied
     }
 
     /** Removes our initialized `circle` entry only if the user hasn't customized it. */
@@ -357,15 +359,24 @@ object Launcher3PrefsEditor {
 
     private fun insertBeforeMapClose(xml: String, line: String): String {
         val closeIndex = xml.lastIndexOf("</map>")
-        if (closeIndex < 0) return xml
-        val prefix = xml.substring(0, closeIndex)
-        val needsNewline = prefix.isNotEmpty() && !prefix.endsWith('\n')
+        if (closeIndex >= 0) {
+            val prefix = xml.substring(0, closeIndex)
+            val needsNewline = prefix.isNotEmpty() && !prefix.endsWith('\n')
+            return buildString {
+                append(prefix)
+                if (needsNewline) append('\n')
+                append(line)
+                append('\n')
+                append(xml.substring(closeIndex))
+            }
+        }
+        val emptyMapMatch = emptyMapTagRegex.find(xml) ?: return xml
         return buildString {
-            append(prefix)
-            if (needsNewline) append('\n')
+            append(xml.substring(0, emptyMapMatch.range.first))
+            append("<map>\n")
             append(line)
-            append('\n')
-            append(xml.substring(closeIndex))
+            append("\n</map>")
+            append(xml.substring(emptyMapMatch.range.last + 1))
         }
     }
 }

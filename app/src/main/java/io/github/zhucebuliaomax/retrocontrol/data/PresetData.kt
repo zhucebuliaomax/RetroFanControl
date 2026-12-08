@@ -102,9 +102,15 @@ data class ControlPresetConfig(
         get() = catalog.preset(selectedPresetId)
             ?: ControlPresetCatalog.defaultPreset()
 
-    fun defaultPreset(isGame: Boolean): ControlPreset = catalog.preset(
-        if (isGame) selectedPresetId else selectedNonGamePresetId
-    ) ?: ControlPresetCatalog.defaultPreset()
+    fun defaultPreset(isGame: Boolean): ControlPreset = if (isGame) {
+        catalog.preset(selectedPresetId)
+            ?: catalog.preset(ControlPresetCatalog.DEFAULT_ID)
+            ?: ControlPresetCatalog.defaultPreset()
+    } else {
+        catalog.preset(selectedNonGamePresetId)
+            ?: catalog.preset(ControlPresetCatalog.OTHER_APPS_ID)
+            ?: ControlPresetCatalog.otherAppsPreset()
+    }
 }
 
 sealed interface FanSelectionSource {

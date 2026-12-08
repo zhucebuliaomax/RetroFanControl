@@ -41,11 +41,13 @@ import androidx.compose.ui.Alignment
 import androidx.core.content.edit
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +64,7 @@ import io.github.zhucebuliaomax.retrocontrol.hardware.TelemetryRepository
 import io.github.zhucebuliaomax.retrocontrol.hardware.TemperatureSummary
 import io.github.zhucebuliaomax.retrocontrol.util.formatTemperature
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -73,6 +76,11 @@ class TelemetryOverlay(
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val prefs = context.getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val showGeneration = AtomicLong(0L)
+
+    @Volatile
+    var isVisible: Boolean = false
+        private set
 
     private var host: OverlayViewHost? = null
     private var params: WindowManager.LayoutParams? = null
@@ -80,12 +88,18 @@ class TelemetryOverlay(
     private var posY = 100
 
     fun show() {
-        if (host != null) return
-        posX = prefs.getInt(Prefs.OVERLAY_X, Prefs.DEFAULT_OVERLAY_X)
-        posY = prefs.getInt(Prefs.OVERLAY_Y, Prefs.DEFAULT_OVERLAY_Y)
+        val generation = synchronized(showGeneration) {
+            if (isVisible) return
+            isVisible = true
+            showGeneration.incrementAndGet()
+        }
+        val initialX = prefs.getInt(Prefs.OVERLAY_X, Prefs.DEFAULT_OVERLAY_X)
+        val initialY = prefs.getInt(Prefs.OVERLAY_Y, Prefs.DEFAULT_OVERLAY_Y)
 
         mainHandler.post {
-            if (host != null) return@post
+            if (showGeneration.get() != generation || !isVisible || host != null) return@post
+            posX = initialX
+            posY = initialY
             val newHost = OverlayViewHost(context)
             val layout = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -103,6 +117,7 @@ class TelemetryOverlay(
             newHost.setContent {
                 OverlayContent(
                     onDrag = ::moveBy,
+                    onDragFinished = ::persistPosition,
                     onAdjustFan = onAdjustFan,
                     onAdjustFrequency = onAdjustFrequency,
                     onClose = {
@@ -115,15 +130,27 @@ class TelemetryOverlay(
                 newHost.onResumed()
                 host = newHost
                 params = layout
+            }.onFailure {
+                runCatching { windowManager.removeViewImmediate(newHost.composeView) }
+                newHost.onDestroyed()
+                synchronized(showGeneration) {
+                    if (showGeneration.get() == generation) {
+                        isVisible = false
+                    }
+                }
             }
         }
     }
 
     fun hide() {
-        val current = host
-        host = null
-        params = null
+        synchronized(showGeneration) {
+            showGeneration.incrementAndGet()
+            isVisible = false
+        }
         mainHandler.post {
+            val current = host
+            host = null
+            params = null
             current?.let {
                 runCatching { windowManager.removeView(it.composeView) }
                 it.onDestroyed()
@@ -133,18 +160,26 @@ class TelemetryOverlay(
 
     private fun moveBy(dx: Float, dy: Float) {
         val layout = params ?: return
+        val currentHost = host ?: return
         posX += dx.roundToInt()
         posY += dy.roundToInt()
         layout.x = posX
         layout.y = posY
-        mainHandler.post {
-            host?.let {
-                runCatching { windowManager.updateViewLayout(it.composeView, layout) }
-                prefs.edit {
-                    putInt(Prefs.OVERLAY_X, posX)
-                    putInt(Prefs.OVERLAY_Y, posY)
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runCatching { windowManager.updateViewLayout(currentHost.composeView, layout) }
+        } else {
+            mainHandler.post {
+                host?.let {
+                    runCatching { windowManager.updateViewLayout(it.composeView, layout) }
                 }
             }
+        }
+    }
+
+    private fun persistPosition() {
+        prefs.edit {
+            putInt(Prefs.OVERLAY_X, posX)
+            putInt(Prefs.OVERLAY_Y, posY)
         }
     }
 }
@@ -176,6 +211,7 @@ private val overlayCoreGroups = listOf(
 @Composable
 private fun OverlayContent(
     onDrag: (Float, Float) -> Unit,
+    onDragFinished: () -> Unit,
     onAdjustFan: (Int) -> Unit,
     onAdjustFrequency: (Int, Int) -> Unit,
     onClose: () -> Unit,
@@ -196,7 +232,10 @@ private fun OverlayContent(
             .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
             .padding(horizontal = 9.dp, vertical = 10.dp)
             .pointerInput(Unit) {
-                detectDragGestures { change, amount ->
+                detectDragGestures(
+                    onDragEnd = onDragFinished,
+                    onDragCancel = onDragFinished,
+                ) { change, amount ->
                     change.consume()
                     onDrag(amount.x, amount.y)
                 }
@@ -317,6 +356,14 @@ private fun OverlayCurvePreview(
     points: List<FanCurvePoint>,
     currentTempC: Double,
 ) {
+    val sortedPoints = remember(points) { points.sortedBy { it.tempC } }
+    val curvePath = remember { Path() }
+    val density = LocalDensity.current
+    val curveStroke = remember(density) {
+        Stroke(width = with(density) { 3.dp.toPx() }, cap = StrokeCap.Round)
+    }
+    val pointRadiusPx = remember(density) { with(density) { 2.2.dp.toPx() } }
+    val markerStrokeWidthPx = remember(density) { with(density) { 1.5.dp.toPx() } }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -339,7 +386,7 @@ private fun OverlayCurvePreview(
                 .fillMaxWidth()
                 .height(48.dp)
         ) {
-            if (points.size < 2) return@Canvas
+            if (sortedPoints.size < 2) return@Canvas
             fun x(temp: Int): Float = ((temp - 20f) / 80f * size.width)
                 .coerceIn(0f, size.width)
             fun y(percent: Int): Float = size.height -
@@ -347,25 +394,25 @@ private fun OverlayCurvePreview(
 
             drawLine(
                 color = Color(0x24FFFFFF),
-                start = androidx.compose.ui.geometry.Offset(0f, size.height),
-                end = androidx.compose.ui.geometry.Offset(size.width, size.height),
+                start = Offset(0f, size.height),
+                end = Offset(size.width, size.height),
             )
-            val path = Path()
-            points.sortedBy { it.tempC }.forEachIndexed { index, point ->
+            curvePath.reset()
+            sortedPoints.forEachIndexed { index, point ->
                 val pointX = x(point.tempC)
                 val pointY = y(point.speedPercent)
-                if (index == 0) path.moveTo(pointX, pointY) else path.lineTo(pointX, pointY)
+                if (index == 0) curvePath.moveTo(pointX, pointY) else curvePath.lineTo(pointX, pointY)
             }
             drawPath(
-                path = path,
+                path = curvePath,
                 color = lineColor,
-                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+                style = curveStroke,
             )
-            points.forEach { point ->
+            sortedPoints.forEach { point ->
                 drawCircle(
                     color = Color.White,
-                    radius = 2.2.dp.toPx(),
-                    center = androidx.compose.ui.geometry.Offset(x(point.tempC), y(point.speedPercent)),
+                    radius = pointRadiusPx,
+                    center = Offset(x(point.tempC), y(point.speedPercent)),
                 )
             }
             if (currentTempC in 20.0..100.0) {
@@ -373,9 +420,9 @@ private fun OverlayCurvePreview(
                     .coerceIn(0f, size.width)
                 drawLine(
                     color = markerColor,
-                    start = androidx.compose.ui.geometry.Offset(currentX, 0f),
-                    end = androidx.compose.ui.geometry.Offset(currentX, size.height),
-                    strokeWidth = 1.5.dp.toPx(),
+                    start = Offset(currentX, 0f),
+                    end = Offset(currentX, size.height),
+                    strokeWidth = markerStrokeWidthPx,
                 )
             }
         }

@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
+import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -76,11 +77,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 /**
@@ -102,7 +105,11 @@ class SystemControlService : Service() {
         const val CHANNEL_ID = "fan_control"
         private const val NOTIFICATION_ID = 1
         private const val JOYSTICK_THERMAL_SAMPLE_INTERVAL_MS = 2_000L
+        private const val MIN_FAN_LOOP_SLEEP_MS = 50L
+        private const val MAX_FAN_LOOP_SLEEP_MS =
+            FanRuntimePolicy.SCREEN_OFF_FULL_COOL_USB_INTERVAL_MS
         const val ACTION_UPDATE = "io.github.zhucebuliaomax.retrocontrol.UPDATE"
+        const val ACTION_UPDATE_FAN = "io.github.zhucebuliaomax.retrocontrol.UPDATE_FAN"
         private const val ACTION_UPDATE_JOYSTICK = "io.github.zhucebuliaomax.retrocontrol.UPDATE_JOYSTICK"
         const val ACTION_SET_PROJECTION_INTENT =
             "io.github.zhucebuliaomax.retrocontrol.SET_PROJECTION_INTENT"
@@ -123,6 +130,12 @@ class SystemControlService : Service() {
         fun startOrUpdate(context: Context) {
             context.startForegroundService(
                 Intent(context, SystemControlService::class.java).setAction(ACTION_UPDATE)
+            )
+        }
+
+        fun updateFan(context: Context) {
+            context.startForegroundService(
+                Intent(context, SystemControlService::class.java).setAction(ACTION_UPDATE_FAN)
             )
         }
 
@@ -178,12 +191,15 @@ class SystemControlService : Service() {
     private var profileSwitchToast: Toast? = null
     private val overlayAdjustmentMutex = Mutex()
     private val fanLifecycleMutex = Mutex()
+    private val tileSyncMutex = Mutex()
+    private val fanLoopWakeSignal = Channel<Unit>(Channel.CONFLATED)
     private val screenOffWakeLockGuard = Any()
     private val screenOffWakeLock: PowerManager.WakeLock by lazy {
         getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:ScreenOffSettle")
             .apply { setReferenceCounted(false) }
     }
+    @Volatile
     private var overlay: TelemetryOverlay? = null
     private lateinit var joystickEffects: JoystickEffectEngine
     @Volatile
@@ -194,12 +210,13 @@ class SystemControlService : Service() {
     private var fanControlFaultCode: String? = null
     @Volatile
     private var fanControlReady = false
-    @Volatile
-    private var overlayVisible = false
     private var screenReceiverRegistered = false
     private var chargingReceiverRegistered = false
     @Volatile
     private var lastChargingPowerConnected = false
+
+    @Volatile
+    private var lastBatteryCharging = false
 
     @Volatile
     private var lastBatteryFull = false
@@ -300,7 +317,11 @@ class SystemControlService : Service() {
                 actionName != Intent.ACTION_POWER_CONNECTED &&
                 actionName != Intent.ACTION_POWER_DISCONNECTED
             ) return
-            val observedBattery = BatteryConnectionReader.read(applicationContext)
+            val observedBattery = if (actionName == Intent.ACTION_BATTERY_CHANGED) {
+                BatteryConnectionReader.fromIntent(intent)
+            } else {
+                BatteryConnectionReader.read(applicationContext)
+            }
             val battery = observedBattery.copy(
                 powerConnected = when (actionName) {
                     Intent.ACTION_POWER_CONNECTED -> true
@@ -309,7 +330,10 @@ class SystemControlService : Service() {
                 },
             )
             val powerChanged = lastChargingPowerConnected != battery.powerConnected
+            val chargingChanged = lastBatteryCharging != battery.charging
+            val batteryFullChanged = lastBatteryFull != battery.batteryFull
             lastChargingPowerConnected = battery.powerConnected
+            lastBatteryCharging = battery.charging
             lastBatteryFull = battery.batteryFull
             if (powerChanged) {
                 usbFanRevision++
@@ -319,11 +343,16 @@ class SystemControlService : Service() {
                     releaseUsbThermalSlowChargeOverride()
                 }
             }
+            if (powerChanged || batteryFullChanged) {
+                wakeFanLoop()
+            }
             if (powerChanged && fanSuspendedForScreenOff) {
                 scope.launch(fanDispatcher) { reconcileScreenOffFanRuntime() }
             }
             joystickEffects.onBatteryLevelChanged(battery.level)
-            ChargeSpeedQuickSettingsTile.requestRefresh(applicationContext)
+            if (powerChanged || chargingChanged) {
+                ChargeSpeedQuickSettingsTile.requestRefresh(applicationContext)
+            }
         }
     }
 
@@ -355,7 +384,7 @@ class SystemControlService : Service() {
                 loadJoystickPreferences()
                 applyButtonLayout()
                 applyPerformanceProfile()
-                syncTilesToForegroundApp()
+                scope.launch { tileSyncMutex.withLock { syncTilesToForegroundApp() } }
             }
             Prefs.FAN_SELECTION_SOURCE,
             Prefs.FAN_SELECTION_CURVE,
@@ -446,6 +475,7 @@ class SystemControlService : Service() {
         screenReceiverRegistered = true
         val initialBattery = BatteryConnectionReader.read(this)
         lastChargingPowerConnected = initialBattery.powerConnected
+        lastBatteryCharging = initialBattery.charging
         lastBatteryFull = initialBattery.batteryFull
         ContextCompat.registerReceiver(
             this,
@@ -497,6 +527,10 @@ class SystemControlService : Service() {
                 applyButtonLayout(force = true)
                 applyPerformanceProfile(force = true)
                 applyChargeSpeed(force = true)
+            }
+            ACTION_UPDATE_FAN -> {
+                applyKernelThermalPreferences(onlyIfNeeded = true)
+                loadFanPreferences()
             }
             ACTION_UPDATE_JOYSTICK -> {
                 loadJoystickPreferences(force = false)
@@ -590,6 +624,7 @@ class SystemControlService : Service() {
             ?.let { resolved.copy(activeProfileId = it) }
             ?: resolved
         applicationFanRevision++
+        wakeFanLoop()
         requestControlNotificationUpdate()
     }
 
@@ -599,6 +634,7 @@ class SystemControlService : Service() {
         if (!usbThermalControl.enabled) {
             releaseUsbThermalSlowChargeOverride()
         }
+        wakeFanLoop()
     }
 
     private fun loadUsbThermalSlowChargePreference() {
@@ -606,6 +642,7 @@ class SystemControlService : Service() {
         if (!usbThermalSlowChargeEnabled) {
             releaseUsbThermalSlowChargeOverride()
         }
+        wakeFanLoop()
     }
 
     private fun releaseUsbThermalSlowChargeOverride() {
@@ -631,6 +668,7 @@ class SystemControlService : Service() {
                 foregroundIsGame = AppProfilePreferences.isGame(this, foregroundPackageName),
             )
         joystickEffects.apply(joystickProfile, force = force)
+        wakeFanLoop()
         requestControlNotificationUpdate()
         return catalog
     }
@@ -693,6 +731,7 @@ class SystemControlService : Service() {
         applicationFanRevision++
         usbFanRevision++
         clearFanControlFault()
+        wakeFanLoop()
         return true
     }
 
@@ -795,6 +834,7 @@ class SystemControlService : Service() {
                 targetId == lastRequestedPerformanceProfileId
             ) {
                 activePerformanceProfile = target
+                wakeFanLoop()
                 requestControlNotificationUpdate()
                 return@launch
             }
@@ -808,6 +848,7 @@ class SystemControlService : Service() {
                     performanceRequestInitialized = true
                     lastRequestedPerformanceProfileId = targetId
                     activePerformanceProfile = target
+                    wakeFanLoop()
                     requestControlNotificationUpdate()
                     prefs.edit {
                         if (targetId == null) {
@@ -845,7 +886,7 @@ class SystemControlService : Service() {
                     loadJoystickPreferences()
                     applyButtonLayout()
                     applyPerformanceProfile()
-                    val syncedTiles = syncTilesToForegroundApp()
+                    val syncedTiles = tileSyncMutex.withLock { syncTilesToForegroundApp() }
                     showProfileSwitchToast(foreground)
                     Log.i(
                         TAG,
@@ -874,6 +915,7 @@ class SystemControlService : Service() {
             ?.let { resolved.copy(activeProfileId = it) }
             ?: resolved
         applicationFanRevision++
+        wakeFanLoop()
         requestControlNotificationUpdate()
         FanQuickSettingsTile.requestRefresh(applicationContext)
     }
@@ -995,9 +1037,14 @@ class SystemControlService : Service() {
         lastPublishedNotificationSignature = notificationSignature()
     }
 
+    private fun wakeFanLoop() {
+        fanLoopWakeSignal.trySend(Unit)
+    }
+
     private fun startFanLoop() {
         fanJob?.cancel()
         fanJob = scope.launch(fanDispatcher) {
+            val powerManager = getSystemService(PowerManager::class.java)
             val appHealth = FanSensorHealth()
             val usbHealth = FanSensorHealth()
             val appResponse = FanResponseController()
@@ -1021,30 +1068,37 @@ class SystemControlService : Service() {
             var lastFrequencyReadMs = 0L
 
             while (isActive) {
+                fanLoopWakeSignal.tryReceive()
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (!fanSuspendedForScreenOff &&
-                    !getSystemService(PowerManager::class.java).isInteractive
-                ) {
+                if (!fanSuspendedForScreenOff && !powerManager.isInteractive) {
                     val observedAt = screenOffStartedAtMs
                     if (observedAt == null) {
                         beginScreenOffGracePeriod(now)
                     } else if (FanRuntimePolicy.screenOffGraceElapsed(observedAt, now)) {
                         val generation = screenOffGeneration
                         scope.launch(fanDispatcher) { settleScreenOffRuntime(generation) }
-                        delay(300L)
+                        withTimeoutOrNull(300L) { fanLoopWakeSignal.receive() }
                         continue
                     }
                 }
                 val presentationSamplingEnabled =
                     FanRuntimePolicy.shouldSamplePresentation(fanSuspendedForScreenOff)
-                if (presentationSamplingEnabled && now - lastFrequencyReadMs >= 500L) {
+                val overlayVisible = overlay?.isVisible == true
+                val frequencySamplingEnabled = FanRuntimePolicy.shouldSampleFrequency(
+                    applicationSuspendedForScreenOff = fanSuspendedForScreenOff,
+                    overlayVisible = overlayVisible,
+                )
+                if (!frequencySamplingEnabled) {
+                    lastFrequencyReadMs = 0L
+                }
+                if (frequencySamplingEnabled && now - lastFrequencyReadMs >= 500L) {
                     currentFrequencies = CpuFrequencyController.readCurrentFrequencies(
                         frequencyPolicies.flatMap { it.cpuIds }
                     )
                     lastFrequencyReadMs = now
                 }
 
-                if (presentationSamplingEnabled) {
+                if (frequencySamplingEnabled) {
                     val performanceProfile = activePerformanceProfile
                     TelemetryRepository.updateFrequency(
                         policies = frequencyPolicies,
@@ -1083,7 +1137,9 @@ class SystemControlService : Service() {
                     }
                     if (!available || !acquireFan()) {
                         ThermalSensorReader.invalidateDiscovery()
-                        delay(FanRuntimePolicy.USB_SAMPLE_INTERVAL_MS)
+                        withTimeoutOrNull(FanRuntimePolicy.USB_SAMPLE_INTERVAL_MS) {
+                            fanLoopWakeSignal.receive()
+                        }
                         continue
                     }
                     waitingForSensor = false
@@ -1099,7 +1155,14 @@ class SystemControlService : Service() {
                         joystickEffects.onThermalSnapshot(ThermalSensorReader.read())
                         lastJoystickThermalSampleMs = now
                     }
-                    delay(300L)
+                    val notReadySleepMs = if (joystickEffects.requiresThermalSampling) {
+                        (lastJoystickThermalSampleMs + JOYSTICK_THERMAL_SAMPLE_INTERVAL_MS -
+                            android.os.SystemClock.elapsedRealtime())
+                            .coerceIn(MIN_FAN_LOOP_SLEEP_MS, JOYSTICK_THERMAL_SAMPLE_INTERVAL_MS)
+                    } else {
+                        1_000L
+                    }
+                    withTimeoutOrNull(notReadySleepMs) { fanLoopWakeSignal.receive() }
                     continue
                 }
 
@@ -1117,7 +1180,7 @@ class SystemControlService : Service() {
                     if (!KernelFanThermalController.verifyOwnership(disableProtection)) {
                         Log.w(TAG, "Kernel pwm-fan ownership drifted; re-acquiring")
                         if (!acquireFan()) {
-                            delay(300L)
+                            withTimeoutOrNull(300L) { fanLoopWakeSignal.receive() }
                             continue
                         }
                     }
@@ -1284,7 +1347,9 @@ class SystemControlService : Service() {
                     if (restored is KernelFanThermalController.ApplyResult.Fault) {
                         reportFanControlFault(restored.code)
                     }
-                    delay(FanRuntimePolicy.NORMAL_SAMPLE_INTERVAL_MS)
+                    withTimeoutOrNull(FanRuntimePolicy.NORMAL_SAMPLE_INTERVAL_MS) {
+                        fanLoopWakeSignal.receive()
+                    }
                     continue
                 }
 
@@ -1347,7 +1412,78 @@ class SystemControlService : Service() {
                     activeCurvePoints = profilePoints,
                 )
                 activeSource = selectedSource
-                delay(300L)
+
+                val afterWorkNow = android.os.SystemClock.elapsedRealtime()
+                var nextWakeDelayMs = MAX_FAN_LOOP_SLEEP_MS
+                val screenOffStart = screenOffStartedAtMs
+                if (!fanSuspendedForScreenOff && screenOffStart != null) {
+                    val graceRemaining = (
+                        screenOffStart + FanRuntimePolicy.SCREEN_OFF_SETTLE_DELAY_MS - afterWorkNow
+                        ).coerceAtLeast(MIN_FAN_LOOP_SLEEP_MS)
+                    nextWakeDelayMs = minOf(nextWakeDelayMs, minOf(graceRemaining, 300L))
+                }
+                if (presentationSamplingEnabled && overlayVisible) {
+                    val freqRemaining = (lastFrequencyReadMs + 500L - afterWorkNow)
+                        .coerceAtLeast(MIN_FAN_LOOP_SLEEP_MS)
+                    nextWakeDelayMs = minOf(nextWakeDelayMs, freqRemaining)
+                }
+                if (sources.applicationActive) {
+                    if (applicationFanRevision != appliedAppRevision || appOutputPercent == null) {
+                        nextWakeDelayMs = minOf(nextWakeDelayMs, MIN_FAN_LOOP_SLEEP_MS)
+                    } else {
+                        val appInterval = FanRuntimePolicy.applicationSampleIntervalMs(
+                            overlayVisible = overlayVisible,
+                            belowApplicationStart = belowApplicationStart,
+                        )
+                        val appSampleRemaining = (lastAppSampleMs + appInterval - afterWorkNow)
+                            .coerceAtLeast(MIN_FAN_LOOP_SLEEP_MS)
+                        nextWakeDelayMs = minOf(nextWakeDelayMs, appSampleRemaining)
+                        if (!appHealth.missing && appResponse.isRamping(afterWorkNow)) {
+                            val responseInterval = FanRuntimePolicy.responseIntervalMs(overlayVisible)
+                            val appRampRemaining = (lastAppResponseMs + responseInterval - afterWorkNow)
+                                .coerceAtLeast(MIN_FAN_LOOP_SLEEP_MS)
+                            nextWakeDelayMs = minOf(nextWakeDelayMs, appRampRemaining)
+                        }
+                    }
+                }
+                if (sources.usbActive) {
+                    if (usbFanRevision != appliedUsbRevision || usbOutputPercent == null) {
+                        nextWakeDelayMs = minOf(nextWakeDelayMs, MIN_FAN_LOOP_SLEEP_MS)
+                    } else {
+                        val usbInterval = FanRuntimePolicy.usbSampleIntervalMs(
+                            screenOffSettled = fanSuspendedForScreenOff,
+                            batteryFull = lastBatteryFull,
+                            belowUsbStart = belowUsbStart,
+                        )
+                        val usbSampleRemaining = (lastUsbSampleMs + usbInterval - afterWorkNow)
+                            .coerceAtLeast(MIN_FAN_LOOP_SLEEP_MS)
+                        nextWakeDelayMs = minOf(nextWakeDelayMs, usbSampleRemaining)
+                        if (!usbHealth.missing && usbResponse.isRamping(afterWorkNow)) {
+                            val responseInterval = FanRuntimePolicy.responseIntervalMs(overlayVisible)
+                            val usbRampRemaining = (lastUsbResponseMs + responseInterval - afterWorkNow)
+                                .coerceAtLeast(MIN_FAN_LOOP_SLEEP_MS)
+                            nextWakeDelayMs = minOf(nextWakeDelayMs, usbRampRemaining)
+                        }
+                    }
+                }
+                if (joystickEffects.requiresThermalSampling) {
+                    val joystickRemaining = (
+                        lastJoystickThermalSampleMs + JOYSTICK_THERMAL_SAMPLE_INTERVAL_MS - afterWorkNow
+                        ).coerceAtLeast(MIN_FAN_LOOP_SLEEP_MS)
+                    nextWakeDelayMs = minOf(nextWakeDelayMs, joystickRemaining)
+                }
+                if (sources.anyActive) {
+                    if (ownershipVerifyRequested) {
+                        nextWakeDelayMs = minOf(nextWakeDelayMs, MIN_FAN_LOOP_SLEEP_MS)
+                    } else {
+                        val ownershipRemaining = (
+                            lastOwnershipCheckMs + FanRuntimePolicy.OWNERSHIP_VERIFY_INTERVAL_MS - afterWorkNow
+                            ).coerceAtLeast(MIN_FAN_LOOP_SLEEP_MS)
+                        nextWakeDelayMs = minOf(nextWakeDelayMs, ownershipRemaining)
+                    }
+                }
+                val sleepMs = nextWakeDelayMs.coerceIn(MIN_FAN_LOOP_SLEEP_MS, MAX_FAN_LOOP_SLEEP_MS)
+                withTimeoutOrNull(sleepMs) { fanLoopWakeSignal.receive() }
             }
         }
     }
@@ -1373,11 +1509,11 @@ class SystemControlService : Service() {
                 )
             }
             overlay?.show()
-            overlayVisible = true
+            wakeFanLoop()
         } else {
             overlay?.hide()
             overlay = null
-            overlayVisible = false
+            wakeFanLoop()
         }
     }
 
@@ -1409,6 +1545,7 @@ class SystemControlService : Service() {
                     )
                     fanConfig = updated.copy(activeProfileId = targetId)
                     applicationFanRevision++
+                    wakeFanLoop()
                     requestControlNotificationUpdate()
                 }.onFailure { error ->
                     Log.e(TAG, "Unable to adjust the overlay fan curve", error)
@@ -1535,6 +1672,7 @@ class SystemControlService : Service() {
             delay(FanRuntimePolicy.SCREEN_OFF_SETTLE_DELAY_MS)
             settleScreenOffRuntime(generation)
         }
+        wakeFanLoop()
     }
 
     private fun resumeFanAfterUnlock() {
@@ -1554,7 +1692,7 @@ class SystemControlService : Service() {
                 if (wasSuspended || foregroundJob?.isActive != true) {
                     startForegroundAppMonitor()
                 }
-                if (fanJob?.isActive != true) startFanLoop()
+                if (fanJob?.isActive != true) startFanLoop() else wakeFanLoop()
             }
         }
     }
@@ -1572,6 +1710,7 @@ class SystemControlService : Service() {
                     clearFrequencyTelemetryForScreenOff()
                 }
                 reconcileScreenOffFanRuntimeLocked()
+                wakeFanLoop()
             }
         } finally {
             if (expectedGeneration == screenOffGeneration) {
@@ -1655,7 +1794,7 @@ class SystemControlService : Service() {
         overlayEnabled = false
         overlay?.hide()
         overlay = null
-        overlayVisible = false
+        wakeFanLoop()
         if (prefs.getBoolean(Prefs.OVERLAY_ENABLED, false)) {
             prefs.edit { putBoolean(Prefs.OVERLAY_ENABLED, false) }
         }
@@ -1850,19 +1989,19 @@ internal class TileSyncEchoTracker {
     fun recordMirrorWrite(key: String, previousValue: Any?, newValue: Any?): Boolean {
         if (previousValue == newValue) return false
         synchronized(lock) {
-            val current = pending[key]
+            val existing = pending[key]
             pending[key] = PendingMirror(
                 latestValue = newValue,
-                remainingCallbacks = (current?.remainingCallbacks ?: 0) + 1,
+                remainingCallbacks = (existing?.remainingCallbacks ?: 0) + 1,
             )
         }
         return true
     }
 
     /**
-     * Returns true when a change callback for [key] matches a pending mirror write and should be
-     * suppressed. If an external writer changed the key to a different value, clears stale mirror
-     * state and returns false so the external change is applied.
+     * Returns true when a change callback for [key] matches the latest pending mirror write and
+     * should be suppressed. If an external writer changed the key to a different value, clears
+     * stale mirror state and returns false so the external change is applied.
      */
     fun consumeIfMirrored(key: String, currentValue: Any?): Boolean = synchronized(lock) {
         val entry = pending[key] ?: return false
@@ -1870,12 +2009,17 @@ internal class TileSyncEchoTracker {
             pending.remove(key)
             return false
         }
-        val remaining = entry.remainingCallbacks - 1
-        if (remaining <= 0) {
+        if (entry.remainingCallbacks <= 1) {
             pending.remove(key)
         } else {
-            pending[key] = entry.copy(remainingCallbacks = remaining)
+            pending[key] = entry.copy(remainingCallbacks = entry.remainingCallbacks - 1)
         }
         true
+    }
+
+    fun clear() {
+        synchronized(lock) {
+            pending.clear()
+        }
     }
 }

@@ -12,11 +12,13 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
-import io.github.zhucebuliaomax.retrocontrol.data.JoystickProfile
 import io.github.zhucebuliaomax.retrocontrol.data.AmbilightPreferences
+import io.github.zhucebuliaomax.retrocontrol.data.JoystickProfile
+import io.github.zhucebuliaomax.retrocontrol.data.Prefs
 import io.github.zhucebuliaomax.retrocontrol.feature.joystick.JoystickRgbMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -58,8 +60,13 @@ class JoystickEffectEngine(
     private var activeProfile: JoystickProfile? = null
     private var activeSignature: JoystickProfile? = null
     private var suspended = false
+    private val ambilightLock = Any()
+    private var ambilightSessionId = 0L
+    @Volatile
     private var projectionIntent: Intent? = null
+    @Volatile
     private var projection: MediaProjection? = null
+    private var projectionCallback: MediaProjection.Callback? = null
     private var imageReader: ImageReader? = null
     private var virtualDisplay: android.hardware.display.VirtualDisplay? = null
     private var ambilightThread: HandlerThread? = null
@@ -119,7 +126,9 @@ class JoystickEffectEngine(
 
     fun setMediaProjectionIntent(intent: Intent) {
         captureRequired = false
-        projectionIntent = intent
+        synchronized(ambilightLock) {
+            projectionIntent = intent
+        }
         apply(activeProfile, force = true)
     }
 
@@ -174,7 +183,12 @@ class JoystickEffectEngine(
     fun destroy() {
         stopEffect()
         captureRequired = false
-        JoystickRgbController.turnOff()
+        val session = JoystickRgbController.currentSession()
+        CoroutineScope(Dispatchers.IO).launch {
+            if (JoystickRgbController.currentSession() == session) {
+                JoystickRgbController.turnOff()
+            }
+        }
     }
 
     private fun stopEffect() {
@@ -186,18 +200,70 @@ class JoystickEffectEngine(
         }
         effectJob?.cancel()
         effectJob = null
-        val consumedProjectionToken = projection != null || virtualDisplay != null
-        imageReader?.setOnImageAvailableListener(null, null)
-        virtualDisplay?.release()
-        imageReader?.close()
-        projection?.stop()
-        ambilightThread?.quitSafely()
-        virtualDisplay = null
-        imageReader = null
-        projection = null
-        ambilightThread = null
-        mediaProjectionActive = false
-        if (consumedProjectionToken) projectionIntent = null
+        releaseAmbilightResources()
+    }
+
+    private fun releaseAmbilightResources(
+        expectedSessionId: Long? = null,
+        forceClearIntent: Boolean = false,
+    ): Boolean {
+        val currentReader: ImageReader?
+        val currentDisplay: android.hardware.display.VirtualDisplay?
+        val currentProjection: MediaProjection?
+        val currentCallback: MediaProjection.Callback?
+        val currentThread: HandlerThread?
+
+        synchronized(ambilightLock) {
+            if (expectedSessionId != null && expectedSessionId != ambilightSessionId) {
+                return false
+            }
+            ambilightSessionId++
+            currentReader = imageReader
+            currentDisplay = virtualDisplay
+            currentProjection = projection
+            currentCallback = projectionCallback
+            currentThread = ambilightThread
+            imageReader = null
+            virtualDisplay = null
+            projection = null
+            projectionCallback = null
+            ambilightThread = null
+            mediaProjectionActive = false
+            if (forceClearIntent || currentProjection != null || currentDisplay != null) {
+                projectionIntent = null
+            }
+        }
+
+        runCatching { currentReader?.setOnImageAvailableListener(null, null) }
+        runCatching { currentDisplay?.release() }
+        runCatching { currentReader?.close() }
+        if (currentProjection != null && currentCallback != null) {
+            runCatching { currentProjection.unregisterCallback(currentCallback) }
+        }
+        runCatching { currentProjection?.stop() }
+        runCatching { currentThread?.quitSafely() }
+        return true
+    }
+
+    private fun handleMediaProjectionRevoked(sessionId: Long, job: Job?) {
+        if (!releaseAmbilightResources(expectedSessionId = sessionId, forceClearIntent = true)) {
+            return
+        }
+        Log.i(TAG, "MediaProjection stopped by system; disabling Ambilight")
+        job?.cancel()
+        if (effectJob === job) {
+            effectJob = null
+        }
+        val session = JoystickRgbController.newSession()
+        val prefs = context.getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE)
+        if (AmbilightPreferences.isEnabled(prefs)) {
+            AmbilightPreferences.setEnabled(prefs, false)
+        }
+        scope.launch {
+            if (JoystickRgbController.currentSession() == session) {
+                JoystickRgbController.turnOff()
+            }
+        }
     }
 
     private fun currentBrightness(fallback: JoystickProfile): Int =
@@ -479,80 +545,155 @@ class JoystickEffectEngine(
             return
         }
         val ledSession = JoystickRgbController.currentSession()
+        val sessionId = synchronized(ambilightLock) { ++ambilightSessionId }
         effectJob = scope.launch {
+            val currentJob = coroutineContext[Job]
             try {
                 val manager = context.getSystemService(MediaProjectionManager::class.java)
-                projection = manager.getMediaProjection(Activity.RESULT_OK, token)
-                mediaProjectionActive = true
+                val localProjection = manager.getMediaProjection(Activity.RESULT_OK, token)
+                    ?: throw IllegalStateException("MediaProjection unavailable")
+                val projectionAttached = synchronized(ambilightLock) {
+                    if (sessionId != ambilightSessionId) {
+                        false
+                    } else {
+                        projection = localProjection
+                        mediaProjectionActive = true
+                        true
+                    }
+                }
+                if (!projectionAttached) {
+                    runCatching { localProjection.stop() }
+                    return@launch
+                }
                 val width = 16
                 val height = 9
                 val thread = HandlerThread("RetroControl Ambilight").also { it.start() }
-                ambilightThread = thread
+                val threadAttached = synchronized(ambilightLock) {
+                    if (sessionId != ambilightSessionId) {
+                        false
+                    } else {
+                        ambilightThread = thread
+                        true
+                    }
+                }
+                if (!threadAttached) {
+                    runCatching { thread.quitSafely() }
+                    return@launch
+                }
                 val handler = Handler(thread.looper)
-                imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-                projection?.registerCallback(object : MediaProjection.Callback() {}, handler)
-                virtualDisplay = projection?.createVirtualDisplay(
+                val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+                val readerAttached = synchronized(ambilightLock) {
+                    if (sessionId != ambilightSessionId) {
+                        false
+                    } else {
+                        imageReader = reader
+                        true
+                    }
+                }
+                if (!readerAttached) {
+                    runCatching { reader.close() }
+                    return@launch
+                }
+                val callback = object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        handleMediaProjectionRevoked(sessionId, currentJob)
+                    }
+                }
+                val callbackAttached = synchronized(ambilightLock) {
+                    if (sessionId != ambilightSessionId) {
+                        false
+                    } else {
+                        projectionCallback = callback
+                        true
+                    }
+                }
+                if (!callbackAttached) return@launch
+                localProjection.registerCallback(callback, handler)
+                val display = localProjection.createVirtualDisplay(
                     "RetroControl Ambilight",
                     width,
                     height,
                     160,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                    imageReader?.surface,
+                    reader.surface,
                     null,
                     null,
                 )
+                val displayAttached = synchronized(ambilightLock) {
+                    if (sessionId != ambilightSessionId) {
+                        false
+                    } else {
+                        virtualDisplay = display
+                        true
+                    }
+                }
+                if (!displayAttached) {
+                    runCatching { display?.release() }
+                    return@launch
+                }
                 val smoothedColors = arrayOfNulls<Triple<Float, Float, Float>>(8)
                 val previousColors = arrayOfNulls<Triple<Int, Int, Int>>(8)
                 var lastFrameAt = 0L
-                imageReader?.setOnImageAvailableListener({ reader ->
-                    val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastFrameAt < AMBILIGHT_FRAME_INTERVAL_MS) {
-                        image.close()
-                        return@setOnImageAvailableListener
-                    }
-                    lastFrameAt = now
-                    val plane = image.planes[0]
-                    val states = mutableMapOf<String, JoystickLedState>()
-                    val zones = ambilightZones(ambilightLeftStickLayout)
-                    zones.forEachIndexed { index, zone ->
-                        val sampledColor = averageZoneColor(plane, zone)
-                        val target = enhanceLowSaturation(sampledColor)
-                        val smoothed = smoothColor(smoothedColors[index], target)
-                        smoothedColors[index] = smoothed
-                        val smoothedTarget = Triple(
-                            smoothed.first.toInt(),
-                            smoothed.second.toInt(),
-                            smoothed.third.toInt(),
-                        )
-                        val output = previousColors[index]?.let { previous ->
-                            limitColorChange(
-                                previous,
-                                smoothedTarget,
-                                AMBILIGHT_MAX_CHANNEL_STEP,
-                            )
-                        } ?: smoothedTarget
-                        if (output != previousColors[index]) {
-                            states[zone.path] = ledState(
-                                output.first,
-                                output.second,
-                                output.third,
-                                activeProfile?.brightness ?: profile.brightness,
-                            )
-                            previousColors[index] = output
+                reader.setOnImageAvailableListener({ availableReader ->
+                    val image = runCatching { availableReader.acquireLatestImage() }.getOrNull()
+                        ?: return@setOnImageAvailableListener
+                    val states = try {
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastFrameAt < AMBILIGHT_FRAME_INTERVAL_MS) {
+                            return@setOnImageAvailableListener
                         }
+                        lastFrameAt = now
+                        val plane = image.planes[0]
+                        val nextStates = mutableMapOf<String, JoystickLedState>()
+                        val zones = ambilightZones(ambilightLeftStickLayout)
+                        zones.forEachIndexed { index, zone ->
+                            val sampledColor = averageZoneColor(plane, zone)
+                            val target = enhanceLowSaturation(sampledColor)
+                            val smoothed = smoothColor(smoothedColors[index], target)
+                            smoothedColors[index] = smoothed
+                            val smoothedTarget = Triple(
+                                smoothed.first.toInt(),
+                                smoothed.second.toInt(),
+                                smoothed.third.toInt(),
+                            )
+                            val output = previousColors[index]?.let { previous ->
+                                limitColorChange(
+                                    previous,
+                                    smoothedTarget,
+                                    AMBILIGHT_MAX_CHANNEL_STEP,
+                                )
+                            } ?: smoothedTarget
+                            if (output != previousColors[index]) {
+                                nextStates[zone.path] = ledState(
+                                    output.first,
+                                    output.second,
+                                    output.third,
+                                    activeProfile?.brightness ?: profile.brightness,
+                                )
+                                previousColors[index] = output
+                            }
+                        }
+                        nextStates
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Failed to sample Ambilight frame", error)
+                        return@setOnImageAvailableListener
+                    } finally {
+                        image.close()
                     }
-                    image.close()
-                    JoystickRgbController.applyFrame(states, sessionToken = ledSession)
+                    if (states.isNotEmpty()) {
+                        JoystickRgbController.applyFrame(states, sessionToken = ledSession)
+                    }
                 }, handler)
                 while (isActive) delay(1_000L)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 Log.e(TAG, "Ambilight effect failed", error)
-                projectionIntent = null
-                mediaProjectionActive = false
-                captureRequired = true
+                if (releaseAmbilightResources(expectedSessionId = sessionId, forceClearIntent = true)) {
+                    captureRequired = true
+                }
+            } finally {
+                releaseAmbilightResources(expectedSessionId = sessionId)
             }
         }
     }

@@ -131,6 +131,11 @@ object FanRuntimePolicy {
 
     fun shouldSamplePresentation(screenOffSettled: Boolean): Boolean = !screenOffSettled
 
+    fun shouldSampleFrequency(
+        applicationSuspendedForScreenOff: Boolean,
+        overlayVisible: Boolean,
+    ): Boolean = shouldSamplePresentation(applicationSuspendedForScreenOff) && overlayVisible
+
     fun screenOffGraceElapsed(screenOffStartedAtMs: Long?, nowMs: Long): Boolean =
         screenOffStartedAtMs != null &&
             nowMs - screenOffStartedAtMs >= SCREEN_OFF_SETTLE_DELAY_MS

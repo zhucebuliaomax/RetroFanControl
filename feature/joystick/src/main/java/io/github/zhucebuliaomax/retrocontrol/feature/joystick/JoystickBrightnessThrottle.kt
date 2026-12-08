@@ -20,7 +20,8 @@ class JoystickBrightnessThrottle(
         data class Defer(val delayMs: Long) : Decision
     }
 
-    private var lastEmittedAtMs: Long = NEVER_EMITTED
+    private var hasEmitted: Boolean = false
+    private var lastEmittedAtMs: Long = 0L
     private var lastEmittedBrightness: Int = initialBrightness.coerceIn(0, 255)
     private var pendingBrightness: Int? = null
 
@@ -58,6 +59,7 @@ class JoystickBrightnessThrottle(
 
     fun flushPending(nowMs: Long): Int? {
         val target = pendingBrightness?.takeIf { it != lastEmittedBrightness } ?: return null
+        hasEmitted = true
         lastEmittedAtMs = nowMs
         lastEmittedBrightness = target
         pendingBrightness = null
@@ -72,9 +74,10 @@ class JoystickBrightnessThrottle(
     }
 
     private fun remainingCooldownMs(nowMs: Long): Long {
-        if (lastEmittedAtMs == NEVER_EMITTED || minIntervalMs == 0L) return 0L
+        if (!hasEmitted || minIntervalMs == 0L) return 0L
+        if (nowMs < lastEmittedAtMs) return minIntervalMs
         val elapsed = nowMs - lastEmittedAtMs
-        return if (elapsed >= minIntervalMs) {
+        return if (elapsed < 0L || elapsed >= minIntervalMs) {
             0L
         } else {
             (minIntervalMs - elapsed).coerceAtLeast(1L)
@@ -82,6 +85,7 @@ class JoystickBrightnessThrottle(
     }
 
     private fun emit(target: Int, nowMs: Long): Decision.EmitNow {
+        hasEmitted = true
         lastEmittedAtMs = nowMs
         lastEmittedBrightness = target
         pendingBrightness = null
@@ -90,6 +94,5 @@ class JoystickBrightnessThrottle(
 
     companion object {
         const val DEFAULT_SAFE_INTERVAL_MS = 180L
-        private const val NEVER_EMITTED = Long.MIN_VALUE
     }
 }

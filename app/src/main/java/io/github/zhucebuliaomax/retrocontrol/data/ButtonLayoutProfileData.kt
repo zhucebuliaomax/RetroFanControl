@@ -144,12 +144,19 @@ object ButtonLayoutProfilePreferences {
     fun load(prefs: SharedPreferences): ButtonLayoutProfileCatalog {
         val stored = prefs.getString(Prefs.BUTTON_LAYOUT_PROFILE_CATALOG, null)
         val decoded = stored?.let(::decode) ?: ButtonLayoutProfileCatalog()
+        val builtInProfiles = ButtonLayoutProfileCatalog.factoryProfiles().map { factory ->
+            decoded.profile(factory.id)?.copy(
+                id = factory.id,
+                name = factory.name,
+                layout = factory.layout,
+            )?.normalized() ?: factory
+        }
         val customProfiles = decoded.profiles
             .filterNot { it.id in ButtonLayoutProfileCatalog.factoryIds }
             .distinctBy(ButtonLayoutProfile::id)
             .map(ButtonLayoutProfile::normalized)
         val normalized = ButtonLayoutProfileCatalog(
-            ButtonLayoutProfileCatalog.factoryProfiles() + customProfiles,
+            builtInProfiles + customProfiles,
         )
         if (stored == null || decoded != normalized) persist(prefs, normalized)
         return normalized

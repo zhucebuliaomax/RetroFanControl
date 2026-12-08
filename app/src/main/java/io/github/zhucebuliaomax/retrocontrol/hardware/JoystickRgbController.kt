@@ -61,12 +61,14 @@ internal fun buildJoystickLedWritePlan(
                 append("echo ").append(update.brightness).append(" > ")
                     .append(path).append("/brightness || exit 1\n")
             }
-            nextStates[path] = JoystickLedUpdate(
-                red = update.red ?: previous?.red,
-                green = update.green ?: previous?.green,
-                blue = update.blue ?: previous?.blue,
-                brightness = update.brightness ?: previous?.brightness,
-            )
+            if (hasCompleteColor || update.brightness != null) {
+                nextStates[path] = JoystickLedUpdate(
+                    red = if (hasCompleteColor) update.red else previous?.red,
+                    green = if (hasCompleteColor) update.green else previous?.green,
+                    blue = if (hasCompleteColor) update.blue else previous?.blue,
+                    brightness = update.brightness ?: previous?.brightness,
+                )
+            }
         }
     }
     return JoystickLedWritePlan(script, nextStates)

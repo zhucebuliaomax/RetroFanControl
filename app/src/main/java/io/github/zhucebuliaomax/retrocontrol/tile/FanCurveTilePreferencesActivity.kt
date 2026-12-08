@@ -32,6 +32,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +63,8 @@ import io.github.zhucebuliaomax.retrocontrol.data.displayName
 import io.github.zhucebuliaomax.retrocontrol.hardware.CpuFrequencyController
 import io.github.zhucebuliaomax.retrocontrol.service.SystemControlService
 import io.github.zhucebuliaomax.retrocontrol.theme.RetroControlTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** Routes Quick Settings long presses and renders the matching chooser as a dialog window. */
@@ -116,17 +119,16 @@ class FanCurveTilePreferencesActivity : ComponentActivity() {
                         )
                     )
                 }
-                val performanceConfig by remember {
-                    mutableStateOf(
-                        if (performanceTile) {
-                            PerformanceProfilePreferences.load(
-                                getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE),
-                                CpuFrequencyController.detectPolicies(),
-                            )
-                        } else {
-                            PerformanceProfileConfig()
-                        }
-                    )
+                var performanceConfig by remember { mutableStateOf(PerformanceProfileConfig()) }
+                LaunchedEffect(performanceTile) {
+                    if (!performanceTile) return@LaunchedEffect
+                    val prefs = getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE)
+                    performanceConfig = withContext(Dispatchers.IO) {
+                        PerformanceProfilePreferences.load(
+                            prefs,
+                            CpuFrequencyController.detectPolicies(),
+                        )
+                    }
                 }
                 val buttonLayoutCatalog by remember {
                     mutableStateOf(
@@ -428,7 +430,7 @@ class FanCurveTilePreferencesActivity : ComponentActivity() {
     private fun finishSelection() {
         FanQuickSettingsTile.requestRefresh(this)
         RootAccessManager.ensureRoot {
-            SystemControlService.startOrUpdate(applicationContext)
+            SystemControlService.updateFan(applicationContext)
             finish()
         }
     }

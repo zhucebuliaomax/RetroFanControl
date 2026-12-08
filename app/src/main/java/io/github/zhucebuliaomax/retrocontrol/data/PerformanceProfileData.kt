@@ -84,15 +84,18 @@ object PerformanceProfilePreferences {
         prefs: SharedPreferences,
         policies: List<CpuFrequencyPolicy>,
     ): PerformanceProfileConfig {
-        val customProfiles = decode(prefs.getString(Prefs.PERFORMANCE_PROFILE_CATALOG, null))
-            .mapNotNull { profile -> normalize(profile, policies) }
+        val stored = prefs.getString(Prefs.PERFORMANCE_PROFILE_CATALOG, null)
+        val rawDecoded = decode(stored)
+        val customProfiles = rawDecoded.mapNotNull { profile -> normalize(profile, policies) }
         val profiles = if (policies.isEmpty()) {
             customProfiles
         } else {
             factoryProfiles(policies) + customProfiles
         }
         val config = PerformanceProfileConfig(policies = policies, profiles = profiles)
-        if (policies.isNotEmpty()) persist(prefs, customProfiles)
+        if (policies.isNotEmpty() && (stored == null || rawDecoded != customProfiles)) {
+            persist(prefs, customProfiles)
+        }
         return config
     }
 
@@ -217,8 +220,8 @@ object PerformanceProfilePreferences {
 
     internal fun ratioFrequency(policy: CpuFrequencyPolicy, ratio: Double): Int {
         val frequencies = policy.supportedFrequencies
-        if (frequencies.isEmpty()) return policy.currentMaxFrequency
-        val target = frequencies.last() * ratio.coerceIn(0.0, 1.0)
+        val maxFrequency = frequencies.maxOrNull() ?: return policy.currentMaxFrequency
+        val target = maxFrequency * ratio.coerceIn(0.0, 1.0)
         return frequencies.minBy { frequency -> abs(frequency - target) }
     }
 
@@ -283,7 +286,8 @@ object PerformanceProfilePreferences {
                         ?: return@repeat
                     val frequencies = buildMap {
                         encodedFrequencies.keys().forEach { policyId ->
-                            val idValue = policyId.toIntOrNull() ?: return@forEach
+                            val idValue = policyId.toIntOrNull()?.takeIf { it >= 0 }
+                                ?: return@forEach
                             val frequency = encodedFrequencies.optInt(policyId, 0)
                             if (frequency > 0) put(idValue, frequency)
                         }

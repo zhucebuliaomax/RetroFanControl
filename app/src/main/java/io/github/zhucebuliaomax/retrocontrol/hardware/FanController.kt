@@ -12,6 +12,9 @@ object FanController {
     private const val PWM_MAX = 255
     internal const val MIN_RELIABLE_PWM = 38
 
+    internal fun sanitizePercent(value: Double): Int =
+        if (value.isFinite()) value.roundToInt().coerceIn(0, 100) else 0
+
     internal fun percentToPwm(percent: Int): Int {
         val clamped = percent.coerceIn(0, 100)
         if (clamped == 0) return 0
@@ -45,6 +48,7 @@ object FanController {
     private const val ERROR_OUTPUT_UNAVAILABLE = "FC-E10"
     private const val ERROR_OUTPUT_WRITE = "FC-E11"
     private const val ERROR_OUTPUT_VERIFY = "FC-E12"
+    internal const val ERROR_OUTPUT_INVALID = "FC-E14"
 
     @Volatile
     private var lastAppliedOutput: AppliedPhysicalOutput? = null
@@ -155,7 +159,8 @@ object FanController {
     /** Writes and verifies only changed physical output, with cooling-state fallback. */
     @Synchronized
     fun writePercent(value: Double): WriteResult {
-        val percent = value.roundToInt().coerceIn(0, 100)
+        if (!value.isFinite()) return WriteResult.Fault(ERROR_OUTPUT_INVALID)
+        val percent = sanitizePercent(value)
         val pwmPath = discoverPwmPath()
         if (pwmPath != null) {
             val pwm = percentToPwm(percent)

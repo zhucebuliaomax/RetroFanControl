@@ -22,10 +22,10 @@ class ChargingPowerReceiver : BroadcastReceiver() {
         ) return
 
         val appContext = context.applicationContext
-        val prefs = appContext.getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE)
-        val connected = intent.action == Intent.ACTION_POWER_CONNECTED
         ChargeSpeedQuickSettingsTile.requestRefresh(appContext)
+        if (intent.action == Intent.ACTION_POWER_DISCONNECTED) return
 
+        val prefs = appContext.getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE)
         val pendingResult = goAsync()
         RootAccessManager.ensureRoot { granted ->
             if (!granted) {
@@ -34,11 +34,9 @@ class ChargingPowerReceiver : BroadcastReceiver() {
                 return@ensureRoot
             }
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                if (connected) {
-                    ChargeSpeedController.setSlowChargingEnabled(
-                        ChargeSpeedPreferences.isSlowChargingEnabled(prefs),
-                    ).onFailure { Log.e(TAG, "Unable to restore charging speed", it) }
-                }
+                ChargeSpeedController.setSlowChargingEnabled(
+                    ChargeSpeedPreferences.isSlowChargingEnabled(prefs),
+                ).onFailure { Log.e(TAG, "Unable to restore charging speed", it) }
                 ChargeSpeedQuickSettingsTile.requestRefresh(appContext)
                 pendingResult.finish()
             }

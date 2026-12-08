@@ -17,18 +17,23 @@ object FanCurvePreferences {
     private const val FORMAT_VERSION = 2
     private const val OFF = "OFF"
 
+    private data class DecodedCatalog(
+        val catalog: FanCurveCatalog,
+        val hasLegacyArchivedField: Boolean,
+    )
+
     fun load(prefs: SharedPreferences): FanControlConfig {
         val storedCatalog = prefs.getString(Prefs.FAN_CURVE_CATALOG, null)
-        val catalog = storedCatalog
-            ?.let(::decodeCatalog)
-            ?: migrateLegacyCatalog(prefs)
+        val decoded = storedCatalog?.let(::decodeCatalog)
+        val catalog = decoded?.catalog ?: migrateLegacyCatalog(prefs)
         val rawSelection = prefs.getString(Prefs.FAN_MODE, null)
         val activeId = resolveActiveId(rawSelection, catalog)
         val normalizedSelection = activeId ?: OFF
 
         if (
             storedCatalog == null ||
-            hasLegacyArchivedField(storedCatalog) ||
+            decoded == null ||
+            decoded.hasLegacyArchivedField ||
             rawSelection != normalizedSelection
         ) {
             prefs.edit {
@@ -150,6 +155,7 @@ object FanCurvePreferences {
         deltaPercent: Int,
     ): FanControlConfig {
         val current = load(prefs)
+        if (!tempC.isFinite()) return current
         val profile = current.catalog.profile(profileId) ?: return current
         val points = profile.points
         if (points.size < 2) return current
@@ -267,20 +273,17 @@ object FanCurvePreferences {
             .toString()
     }
 
-    private fun hasLegacyArchivedField(value: String): Boolean = runCatching {
-        val entries = JSONObject(value).getJSONArray("profiles")
-        (0 until entries.length()).any { index ->
-            entries.getJSONObject(index).has("archived")
-        }
-    }.getOrDefault(false)
-
-    private fun decodeCatalog(value: String): FanCurveCatalog? = runCatching {
+    private fun decodeCatalog(value: String): DecodedCatalog? = runCatching {
         val root = JSONObject(value)
         require(root.optInt("version") == FORMAT_VERSION)
         val entries = root.getJSONArray("profiles")
+        var hasLegacyArchived = false
         val profiles = buildList {
             repeat(entries.length()) { index ->
                 val item = entries.getJSONObject(index)
+                if (item.has("archived")) {
+                    hasLegacyArchived = true
+                }
                 if (item.optBoolean("archived", false)) return@repeat
                 val id = item.getString("id")
                 val builtIn = BuiltInFanCurve.fromId(item.optString("builtIn"))
@@ -299,6 +302,9 @@ object FanCurvePreferences {
                 )
             }
         }.distinctBy { it.id }
-        FanCurveCatalog(profiles)
+        DecodedCatalog(
+            catalog = FanCurveCatalog(profiles),
+            hasLegacyArchivedField = hasLegacyArchived,
+        )
     }.getOrNull()
 }

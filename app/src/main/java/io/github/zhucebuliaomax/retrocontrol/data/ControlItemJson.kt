@@ -228,7 +228,7 @@ object ControlItemJson {
         val encoded = data.getJSONObject("maxFrequencies")
         val frequencies = buildMap {
             encoded.keys().forEach { key ->
-                val policyId = key.toIntOrNull() ?: return@forEach
+                val policyId = key.toIntOrNull()?.takeIf { it >= 0 } ?: return@forEach
                 val frequency = encoded.optInt(key, 0)
                 if (frequency > 0) put(policyId, frequency)
             }

@@ -58,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -378,7 +379,9 @@ private fun ColorPresetSetting(
                         label = "joystickColorPresetScale",
                     )
                     Surface(
-                        onClick = { onColorSelected(red, green, blue) },
+                        onClick = {
+                            if (!selected) onColorSelected(red, green, blue)
+                        },
                         enabled = enabled,
                         modifier = Modifier
                             .graphicsLayer(scaleX = scale, scaleY = scale)
@@ -556,31 +559,44 @@ private fun ColorPickerDialog(
     onColorSelected: (Int, Int, Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val initialHsv = remember(initialR, initialG, initialB) {
+    val originalColor = remember { Triple(initialR, initialG, initialB) }
+    val initialHsv = remember {
         FloatArray(3).also { hsv ->
             AndroidColor.RGBToHSV(initialR, initialG, initialB, hsv)
         }
     }
-    val originalColor = remember { Triple(initialR, initialG, initialB) }
     var hue by remember {
         mutableFloatStateOf(initialHsv[0])
     }
     var saturation by remember {
         mutableFloatStateOf(initialHsv[1] * 100f)
     }
-    var lastPreviewAt by remember { mutableStateOf(0L) }
+    val hsvScratch = remember { FloatArray(3) }
+    var lastPreviewAt by remember { mutableLongStateOf(0L) }
+    var lastSentColor by remember { mutableStateOf(originalColor) }
     var previewChanged by remember { mutableStateOf(false) }
-    val sendColor: (Boolean) -> Unit = { force ->
-        val now = SystemClock.elapsedRealtime()
-        if (force || now - lastPreviewAt >= LED_PREVIEW_INTERVAL_MS) {
-            lastPreviewAt = now
-            val color = AndroidColor.HSVToColor(floatArrayOf(hue, saturation / 100f, 1f))
-            previewChanged = true
-            onColorSelected(
-                AndroidColor.red(color),
-                AndroidColor.green(color),
-                AndroidColor.blue(color),
-            )
+    val hueBrush = remember { Brush.horizontalGradient(HUE_GRADIENT) }
+    val saturationBrush = remember(hue) {
+        Brush.horizontalGradient(listOf(Color.White, hsvColor(hue, 100f)))
+    }
+    val sendColor: (Float, Float, Boolean) -> Unit = { targetHue, targetSaturation, force ->
+        hsvScratch[0] = targetHue
+        hsvScratch[1] = targetSaturation / 100f
+        hsvScratch[2] = 1f
+        val color = AndroidColor.HSVToColor(hsvScratch)
+        val rgb = Triple(
+            AndroidColor.red(color),
+            AndroidColor.green(color),
+            AndroidColor.blue(color),
+        )
+        if (rgb != lastSentColor) {
+            val now = SystemClock.elapsedRealtime()
+            if (force || now - lastPreviewAt >= LED_PREVIEW_INTERVAL_MS) {
+                lastPreviewAt = now
+                lastSentColor = rgb
+                previewChanged = rgb != originalColor
+                onColorSelected(rgb.first, rgb.second, rgb.third)
+            }
         }
     }
     val dismissWithoutSelection = {
@@ -601,32 +617,34 @@ private fun ColorPickerDialog(
                     label = "H ${hue.roundToInt()}°",
                     value = hue,
                     valueRange = 0f..360f,
-                    brush = Brush.horizontalGradient(HUE_GRADIENT),
+                    brush = hueBrush,
                     onValueChange = {
-                        hue = it
-                        sendColor(false)
+                        if (it != hue) {
+                            hue = it
+                            sendColor(it, saturation, false)
+                        }
                     },
-                    onValueChangeFinished = { sendColor(true) },
+                    onValueChangeFinished = { sendColor(hue, saturation, true) },
                 )
                 HsvChannelSlider(
                     label = "S ${saturation.roundToInt()}%",
                     value = saturation,
                     valueRange = 0f..100f,
-                    brush = Brush.horizontalGradient(
-                        listOf(Color.White, hsvColor(hue, 100f)),
-                    ),
+                    brush = saturationBrush,
                     onValueChange = {
-                        saturation = it
-                        sendColor(false)
+                        if (it != saturation) {
+                            saturation = it
+                            sendColor(hue, it, false)
+                        }
                     },
-                    onValueChangeFinished = { sendColor(true) },
+                    onValueChangeFinished = { sendColor(hue, saturation, true) },
                 )
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    sendColor(true)
+                    sendColor(hue, saturation, true)
                     onDismiss()
                 },
                 shapes = ButtonDefaults.shapes(),

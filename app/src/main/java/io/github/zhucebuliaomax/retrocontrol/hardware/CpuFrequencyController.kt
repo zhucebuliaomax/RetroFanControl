@@ -10,15 +10,20 @@ object CpuFrequencyController {
     private const val POLICY_ROOT = "/sys/devices/system/cpu/cpufreq"
 
     @Volatile
-    private var cachedPolicies: List<CpuFrequencyPolicy> = emptyList()
+    private var policiesCache: List<CpuFrequencyPolicy> = emptyList()
+
+    @Volatile
+    private var cachedFreqCommand: Pair<List<Int>, String>? = null
 
     data class ApplyResult(
         val actualFrequencies: Map<Int, Int>,
         val verificationPassed: Boolean,
     )
 
+    fun cachedPolicies(): List<CpuFrequencyPolicy> = policiesCache
+
     fun detectPolicies(forceRefresh: Boolean = false): List<CpuFrequencyPolicy> {
-        if (!forceRefresh) cachedPolicies.takeIf(List<CpuFrequencyPolicy>::isNotEmpty)?.let {
+        if (!forceRefresh) policiesCache.takeIf(List<CpuFrequencyPolicy>::isNotEmpty)?.let {
             return it
         }
         val result = Shell.cmd(discoveryScript()).exec()
@@ -28,7 +33,7 @@ object CpuFrequencyController {
         }
         return parsePolicyLines(result.out).also { policies ->
             if (policies.isNotEmpty()) {
-                cachedPolicies = policies
+                policiesCache = policies
                 Log.i(TAG, "Discovered CPU frequency policies: ${policies.map { it.id }}")
             }
         }
@@ -85,11 +90,20 @@ object CpuFrequencyController {
     }
 
     fun readCurrentFrequencies(cpuIds: Collection<Int>): Map<Int, Int> {
-        val ids = cpuIds.filter { it >= 0 }.distinct().sorted()
-        if (ids.isEmpty()) return emptyMap()
-        val command = ids.joinToString("; ") { cpuId ->
-            "value=\$(cat /sys/devices/system/cpu/cpu$cpuId/cpufreq/scaling_cur_freq " +
-                "2>/dev/null); printf '$cpuId=%s\\n' \"\$value\""
+        val cached = cachedFreqCommand
+        val command = if (cached != null && cpuIds is List<*> && cached.first == cpuIds) {
+            cached.second
+        } else {
+            val ids = cpuIds.filter { it >= 0 }.distinct().sorted()
+            if (ids.isEmpty()) return emptyMap()
+            if (cached != null && cached.first == ids) {
+                cached.second
+            } else {
+                ids.joinToString("; ") { cpuId ->
+                    "value=\$(cat /sys/devices/system/cpu/cpu$cpuId/cpufreq/scaling_cur_freq " +
+                        "2>/dev/null); printf '$cpuId=%s\\n' \"\$value\""
+                }.also { built -> cachedFreqCommand = ids to built }
+            }
         }
         val result = Shell.cmd(command).exec()
         if (!result.isSuccess) return emptyMap()
@@ -106,7 +120,7 @@ object CpuFrequencyController {
         return lines.mapNotNull { rawLine ->
             val fields = rawLine.trim().split('|')
             if (fields.size != 7) return@mapNotNull null
-            val id = fields[0].toIntOrNull() ?: return@mapNotNull null
+            val id = fields[0].trim().toIntOrNull()?.takeIf { it >= 0 } ?: return@mapNotNull null
             val cpuIds = parseNumbers(fields[1], allowZero = true).ifEmpty { listOf(id) }
             val scalingMin = fields[3].trim().toIntOrNull() ?: 0
             val scalingMax = fields[4].trim().toIntOrNull() ?: 0
@@ -137,7 +151,9 @@ object CpuFrequencyController {
                     ?: scalingMin,
                 stockMaxFrequency = stockMax,
             )
-        }.sortedBy(CpuFrequencyPolicy::id)
+        }
+            .distinctBy(CpuFrequencyPolicy::id)
+            .sortedBy(CpuFrequencyPolicy::id)
     }
 
     internal fun buildApplyScript(

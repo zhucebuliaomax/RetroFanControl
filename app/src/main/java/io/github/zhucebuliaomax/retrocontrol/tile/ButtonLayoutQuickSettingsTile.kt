@@ -4,10 +4,14 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import com.topjohnwu.superuser.Shell
 import io.github.zhucebuliaomax.retrocontrol.R
 import io.github.zhucebuliaomax.retrocontrol.RootAccessManager
+import io.github.zhucebuliaomax.retrocontrol.data.ButtonLayoutProfile
 import io.github.zhucebuliaomax.retrocontrol.data.ButtonLayoutProfileCatalog
 import io.github.zhucebuliaomax.retrocontrol.data.ButtonLayoutProfilePreferences
 import io.github.zhucebuliaomax.retrocontrol.data.ButtonLayoutTilePreferences
@@ -15,21 +19,68 @@ import io.github.zhucebuliaomax.retrocontrol.data.FaceButtonLayout
 import io.github.zhucebuliaomax.retrocontrol.data.Prefs
 import io.github.zhucebuliaomax.retrocontrol.hardware.GamepadController
 import io.github.zhucebuliaomax.retrocontrol.service.SystemControlService
+import java.util.concurrent.atomic.AtomicLong
 
 /** Tap cycles every button-layout profile; long-press opens the profile chooser. */
 class ButtonLayoutQuickSettingsTile : TileService() {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val refreshGeneration = AtomicLong(0L)
+    @Volatile
+    private var isListening = false
+    @Volatile
+    private var lastObservedLayout: FaceButtonLayout? = null
+
     override fun onStartListening() {
         super.onStartListening()
-        updateTile(currentCatalog())
+        isListening = true
+        val generation = refreshGeneration.incrementAndGet()
+        val catalog = currentCatalog()
+        val prefs = getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE)
+        val selected = ButtonLayoutTilePreferences.selectedProfileId(prefs, catalog)
+            ?.let(catalog::profile)
+        applyTileState(
+            selected = selected,
+            layout = selected?.layout ?: lastObservedLayout ?: FaceButtonLayout.NINTENDO,
+        )
+        if (selected == null) {
+            Shell.EXECUTOR.execute {
+                val observedLayout = GamepadController.readState().getOrNull()?.layout
+                    ?: return@execute
+                lastObservedLayout = observedLayout
+                mainHandler.post {
+                    if (!isListening || refreshGeneration.get() != generation) return@post
+                    val latestCatalog = currentCatalog()
+                    val latestPrefs = getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE)
+                    val latestSelected = ButtonLayoutTilePreferences.selectedProfileId(
+                        latestPrefs,
+                        latestCatalog,
+                    )?.let(latestCatalog::profile)
+                    applyTileState(
+                        selected = latestSelected,
+                        layout = latestSelected?.layout ?: observedLayout,
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onStopListening() {
+        isListening = false
+        refreshGeneration.incrementAndGet()
+        super.onStopListening()
     }
 
     override fun onClick() {
         super.onClick()
+        refreshGeneration.incrementAndGet()
         val prefs = getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE)
         val catalog = ButtonLayoutProfilePreferences.load(prefs)
         val selected = ButtonLayoutTilePreferences.selectNext(prefs, catalog)
         selected?.let { CurrentAppControls.setButtonLayout(this, prefs, it.id) }
-        updateTile(catalog)
+        applyTileState(
+            selected = selected,
+            layout = selected?.layout ?: lastObservedLayout ?: FaceButtonLayout.NINTENDO,
+        )
         if (selected == null) return
 
         RootAccessManager.ensureRoot { granted ->
@@ -45,13 +96,10 @@ class ButtonLayoutQuickSettingsTile : TileService() {
             getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE),
         )
 
-    private fun updateTile(catalog: ButtonLayoutProfileCatalog) {
-        val prefs = getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE)
-        val selected = ButtonLayoutTilePreferences.selectedProfileId(prefs, catalog)
-            ?.let(catalog::profile)
-        val layout = selected?.layout
-            ?: GamepadController.readState().getOrNull()?.layout
-            ?: FaceButtonLayout.NINTENDO
+    private fun applyTileState(
+        selected: ButtonLayoutProfile?,
+        layout: FaceButtonLayout,
+    ) {
         qsTile?.apply {
             icon = Icon.createWithResource(
                 applicationContext,

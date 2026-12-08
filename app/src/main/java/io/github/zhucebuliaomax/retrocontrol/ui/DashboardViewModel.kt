@@ -99,7 +99,6 @@ data class DashboardState(
     val ambilightLeftStickLower: Boolean = false,
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val appProfiles: Map<String, AppControlProfile> = emptyMap(),
-    val telemetry: TelemetrySnapshot = TelemetrySnapshot(),
     val rp6Tweaks: Rp6TweaksState = Rp6TweaksState(),
 )
 
@@ -121,8 +120,12 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         )
     )
     val state: StateFlow<DashboardState> = mutableState.asStateFlow()
+    val telemetry: StateFlow<TelemetrySnapshot> = TelemetryRepository.state
 
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key != null && isIgnoredDashboardPrefKey(key)) {
+            return@OnSharedPreferenceChangeListener
+        }
         if (key == Prefs.JOYSTICK_PROFILE_CATALOG) {
             val updated = JoystickProfilePreferences.load(prefs)
             val currentIds = mutableState.value.joystickProfiles.profiles.map { it.id }
@@ -132,17 +135,32 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                 return@OnSharedPreferenceChangeListener
             }
         }
+        if (key == Prefs.FAN_CURVE_CATALOG) {
+            val updated = FanCurvePreferences.load(prefs)
+            val currentIds = mutableState.value.fanConfig.catalog.profiles.map { it.id }
+            val updatedIds = updated.catalog.profiles.map { it.id }
+            if (currentIds == updatedIds) {
+                mutableState.update {
+                    it.copy(fanConfig = it.fanConfig.copy(catalog = updated.catalog))
+                }
+                return@OnSharedPreferenceChangeListener
+            }
+        }
+        if (
+            key == Prefs.USB_THERMAL_CONTROL_ENABLED ||
+            key == Prefs.USB_THERMAL_FAN_CURVE ||
+            key == Prefs.USB_THERMAL_FAN_CURVE_DEFAULT
+        ) {
+            val updated = UsbThermalFanCurvePreferences.load(prefs)
+            mutableState.update { it.copy(usbThermalControl = updated) }
+            return@OnSharedPreferenceChangeListener
+        }
         loadPreferences()
     }
 
     init {
         loadPreferences()
         prefs.registerOnSharedPreferenceChangeListener(preferenceListener)
-        viewModelScope.launch {
-            TelemetryRepository.state.collectLatest { telemetry ->
-                mutableState.update { it.copy(telemetry = telemetry) }
-            }
-        }
         viewModelScope.launch {
             RootAccessManager.hasRoot.collectLatest { granted ->
                 if (granted) {
@@ -350,11 +368,15 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setFanCurve(profileId: String, points: List<FanCurvePoint>) {
+        val sanitized = FanCurveSerializer.sanitize(points)
+        if (sanitized.size < 2) return
+        val current = mutableState.value.fanConfig.catalog.profile(profileId)
+        if (current != null && current.points == sanitized) return
         val config = runCatching {
-            FanCurvePreferences.savePoints(prefs, profileId, points)
+            FanCurvePreferences.savePoints(prefs, profileId, sanitized)
         }.getOrNull() ?: return
         mutableState.update { it.copy(fanConfig = config) }
-        SystemControlService.startOrUpdate(getApplication())
+        SystemControlService.updateFan(getApplication())
     }
 
     fun setFanCurveAsDefault(profileId: String, points: List<FanCurvePoint>) {
@@ -514,21 +536,31 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun renameJoystickProfile(profileId: String, name: String) {
-        JoystickProfilePreferences.rename(prefs, profileId, name)
-        loadPreferences()
-        SystemControlService.startOrUpdate(getApplication())
+        val updated = JoystickProfilePreferences.rename(prefs, profileId, name)
+        mutableState.update { it.copy(joystickProfiles = updated) }
+        SystemControlService.ensureJoystickUpdated(getApplication())
     }
 
     fun setJoystickMode(profileId: String, mode: JoystickRgbMode) {
-        JoystickProfilePreferences.setMode(prefs, profileId, mode)
-        loadPreferences()
-        SystemControlService.startOrUpdate(getApplication())
+        if (mutableState.value.joystickProfiles.profile(profileId)?.mode == mode) {
+            return
+        }
+        val updated = JoystickProfilePreferences.setMode(prefs, profileId, mode)
+        mutableState.update { it.copy(joystickProfiles = updated) }
+        SystemControlService.ensureJoystickUpdated(getApplication())
     }
 
     fun setJoystickColor(profileId: String, red: Int, green: Int, blue: Int) {
-        JoystickProfilePreferences.setColor(prefs, profileId, red, green, blue)
-        loadPreferences()
-        SystemControlService.startOrUpdate(getApplication())
+        val r = red.coerceIn(0, 255)
+        val g = green.coerceIn(0, 255)
+        val b = blue.coerceIn(0, 255)
+        val current = mutableState.value.joystickProfiles.profile(profileId)
+        if (current != null && current.red == r && current.green == g && current.blue == b) {
+            return
+        }
+        val updated = JoystickProfilePreferences.setColor(prefs, profileId, r, g, b)
+        mutableState.update { it.copy(joystickProfiles = updated) }
+        SystemControlService.ensureJoystickUpdated(getApplication())
     }
 
     fun setJoystickBrightness(profileId: String, brightness: Int) {
@@ -1197,11 +1229,14 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setUsbThermalFanCurve(points: List<FanCurvePoint>) {
+        val sanitized = FanCurveSerializer.sanitize(points)
+        if (sanitized.size < 2) return
+        if (mutableState.value.usbThermalControl.profile.points == sanitized) return
         val config = runCatching {
-            UsbThermalFanCurvePreferences.savePoints(prefs, points)
+            UsbThermalFanCurvePreferences.savePoints(prefs, sanitized)
         }.getOrNull() ?: return
         mutableState.update { it.copy(usbThermalControl = config) }
-        SystemControlService.startOrUpdate(getApplication())
+        SystemControlService.updateFan(getApplication())
     }
 
     fun setUsbThermalFanCurveAsDefault(points: List<FanCurvePoint>) {
@@ -1381,3 +1416,27 @@ private fun JSONObject.copyBoolean(
 
 internal fun retainedPreferencesOnReset(values: Map<String, *>): Map<String, *> =
     values.filterKeys(Prefs::isKernelFanTripBackup)
+
+private val IGNORED_DASHBOARD_PREF_KEYS = setOf(
+    Prefs.OVERLAY_X,
+    Prefs.OVERLAY_Y,
+    Prefs.OVERLAY_DISPLAY_MODE,
+    Prefs.CURRENT_FOREGROUND_APP,
+    Prefs.LAST_APPLIED_PERFORMANCE_PROFILE,
+    Prefs.SLOW_CHARGING_ENABLED,
+    Prefs.ROOT_NOTICE_ACKNOWLEDGED,
+    Prefs.FIRST_LAUNCH_ACCESS_SHOWN,
+    Prefs.AMBILIGHT_TILE_ENABLED,
+    Prefs.AMBILIGHT_BRIGHTNESS,
+    Prefs.JOYSTICK_SELECTION_SOURCE,
+    Prefs.JOYSTICK_SELECTION_PROFILE,
+    Prefs.JOYSTICK_TILE_ENABLED,
+    Prefs.BUTTON_LAYOUT_TILE_PROFILE,
+    Prefs.PERFORMANCE_TILE_PROFILE,
+    KEY_NOTIFICATION_PERMISSION_REQUESTED,
+)
+
+private fun isIgnoredDashboardPrefKey(key: String): Boolean =
+    key in IGNORED_DASHBOARD_PREF_KEYS ||
+        Prefs.isKernelFanTripBackup(key) ||
+        key.startsWith("rp6_tweaks_")

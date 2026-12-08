@@ -180,20 +180,12 @@ object FanCurveSerializer {
             .sortedBy { it.tempC }
             .distinctBy { it.tempC }
 
-    fun interpolate(tempC: Double, points: List<FanCurvePoint>): Double {
-        val sorted = sanitize(points)
-        if (sorted.isEmpty()) return 0.0
-        if (tempC < sorted.first().tempC) return 0.0
-        if (sorted.size == 1 || tempC == sorted.first().tempC.toDouble()) {
-            return sorted.first().speedPercent.toDouble()
-        }
-        if (tempC >= sorted.last().tempC) return sorted.last().speedPercent.toDouble()
+    private const val MIN_HYSTERESIS_HOLD_PERCENT = 1.0
 
-        val upperIndex = sorted.indexOfFirst { tempC <= it.tempC }
-        val lower = sorted[upperIndex - 1]
-        val upper = sorted[upperIndex]
-        val ratio = (tempC - lower.tempC) / (upper.tempC - lower.tempC)
-        return lower.speedPercent + ratio * (upper.speedPercent - lower.speedPercent)
+    fun interpolate(tempC: Double, points: List<FanCurvePoint>): Double {
+        if (tempC.isNaN()) return 0.0
+        val sorted = sanitize(points)
+        return interpolateSorted(tempC, sorted)
     }
 
     fun interpolateWithHysteresis(
@@ -202,13 +194,45 @@ object FanCurveSerializer {
         currentlyActive: Boolean,
         hysteresisC: Double = 4.0,
     ): Double {
+        if (tempC.isNaN()) return 0.0
         val sorted = sanitize(points)
         if (sorted.isEmpty()) return 0.0
-        val startTemp = sorted.first().tempC.toDouble()
-        if (!currentlyActive || tempC >= startTemp) {
-            return interpolate(tempC, sorted)
+        val firstPositiveIndex = sorted.indexOfFirst { it.speedPercent > 0 }
+        if (firstPositiveIndex < 0) return 0.0
+
+        val safeHysteresis = if (hysteresisC.isFinite()) hysteresisC.coerceAtLeast(0.0) else 0.0
+        if (firstPositiveIndex == 0) {
+            val startPoint = sorted[0]
+            val startTemp = startPoint.tempC.toDouble()
+            if (!currentlyActive || tempC >= startTemp) {
+                return interpolateSorted(tempC, sorted)
+            }
+            val stopTemp = startTemp - safeHysteresis
+            return if (tempC <= stopTemp) 0.0 else startPoint.speedPercent.toDouble()
         }
-        val stopTemp = startTemp - hysteresisC.coerceAtLeast(0.0)
-        return if (tempC <= stopTemp) 0.0 else sorted.first().speedPercent.toDouble()
+
+        val baseOutput = interpolateSorted(tempC, sorted)
+        if (!currentlyActive || safeHysteresis == 0.0) return baseOutput
+        val zeroAnchorTemp = sorted[firstPositiveIndex - 1].tempC.toDouble()
+        val stopTemp = zeroAnchorTemp - safeHysteresis
+        if (tempC <= stopTemp) return 0.0
+        if (tempC >= sorted[firstPositiveIndex].tempC) return baseOutput
+        return maxOf(baseOutput, MIN_HYSTERESIS_HOLD_PERCENT)
+    }
+
+    private fun interpolateSorted(tempC: Double, sorted: List<FanCurvePoint>): Double {
+        if (tempC.isNaN() || sorted.isEmpty()) return 0.0
+        if (tempC < sorted.first().tempC) return 0.0
+        if (sorted.size == 1 || tempC == sorted.first().tempC.toDouble()) {
+            return sorted.first().speedPercent.toDouble()
+        }
+        if (tempC >= sorted.last().tempC) return sorted.last().speedPercent.toDouble()
+
+        val upperIndex = sorted.indexOfFirst { tempC <= it.tempC }
+        if (upperIndex <= 0) return sorted.first().speedPercent.toDouble()
+        val lower = sorted[upperIndex - 1]
+        val upper = sorted[upperIndex]
+        val ratio = (tempC - lower.tempC) / (upper.tempC - lower.tempC)
+        return lower.speedPercent + ratio * (upper.speedPercent - lower.speedPercent)
     }
 }

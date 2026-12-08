@@ -13,8 +13,10 @@ data class BatteryConnectionState(
 )
 
 object BatteryConnectionReader {
-    fun read(context: Context): BatteryConnectionState {
-        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    fun read(context: Context): BatteryConnectionState =
+        fromIntent(context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
+
+    fun fromIntent(intent: Intent?): BatteryConnectionState {
         val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
         val status = intent?.getIntExtra(
             BatteryManager.EXTRA_STATUS,
@@ -31,11 +33,15 @@ object BatteryConnectionReader {
         level: Int,
         scale: Int,
     ): BatteryConnectionState {
-        val percentage = if (level >= 0 && scale > 0) level * 100 / scale else 0
+        val percentage = if (level >= 0 && scale > 0) {
+            ((level.toLong() * 100L) / scale.toLong()).coerceIn(0L, 100L).toInt()
+        } else {
+            0
+        }
         return BatteryConnectionState(
             powerConnected = plugged != 0,
             charging = status == BatteryManager.BATTERY_STATUS_CHARGING,
-            level = percentage.coerceIn(0, 100),
+            level = percentage,
             batteryFull = status == BatteryManager.BATTERY_STATUS_FULL ||
                 (plugged != 0 && percentage >= 100 && status != BatteryManager.BATTERY_STATUS_CHARGING),
         )
